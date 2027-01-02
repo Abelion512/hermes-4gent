@@ -115,6 +115,8 @@ import {
   withSessionNotFoundResume
 } from './utils'
 
+import { uiFeedbackBlock } from './ui-feedback-block'
+
 // Manual compression is LLM-bound and routinely outlives the desktop's 30s
 // default WS request timeout on large sessions. The gateway blocks its own
 // compute-host wait for up to compression.context_total_ceiling_seconds + 30s
@@ -489,9 +491,8 @@ export function useSlashCommand(deps: SlashCommandDeps) {
       const withSlashOutput = async (
         ctx: SlashActionCtx
       ): Promise<{
-        appendCommand: (text: string) => void
         render: (text: string) => void
-        renderPlain: (text: string) => void
+        renderFeedback: (command: string, block: string) => void
         sessionId: string
         storedSessionId: string | null
       } | null> => {
@@ -531,15 +532,13 @@ export function useSlashCommand(deps: SlashCommandDeps) {
             storedSessionId
           )
 
-        // A judgement (`/ui`) is a line in the transcript: the command the reader typed becomes their
-        // own row, and `renderPlain` puts the gateway's one-line answer under it without the mono
-        // header `render` adds, which would repeat the command token the row already carries.
-        const appendCommand = (text: string) =>
-          appendSessionTextMessage(sessionId, 'user', text, storedSessionId)
-        const renderPlain = (text: string) =>
-          appendSessionTextMessage(sessionId, 'system', text, storedSessionId)
+        // A judgement (`/ui`) is one line in the transcript, and it reads as the command it was:
+        // `slash:` is the shape the thread already draws as a mono command header with its output
+        // under it, so a judgement is never mistaken for something the model said.
+        const renderFeedback = (command: string, block: string) =>
+          appendSessionTextMessage(sessionId, 'system', slashStatusText(command, block), storedSessionId)
 
-        return { appendCommand, render, renderPlain, sessionId, storedSessionId }
+        return { render, renderFeedback, sessionId, storedSessionId }
       }
 
       // `exec` commands (and unknown skill / quick commands the backend owns)
@@ -615,9 +614,10 @@ export function useSlashCommand(deps: SlashCommandDeps) {
       }
 
       /** `/ui`: the typed line is a prompt, not a command the desktop can run. It goes to
-       *  `prompt.submit`, which captures it before the turn (ADR-0003) and answers one line. The
-       *  judgement then lands in the transcript as two rows: the command as the reader's own line,
-       *  and the answer under it. Nothing else in the pipeline runs: no model call, no turn. */
+       *  `prompt.submit`, which captures it before the turn (ADR-0003) and answers with one line for
+       *  a verdict, three blocks for `stats` and a table for `list`. The judgement lands in the
+       *  transcript as one row carrying that whole answer — never as a toast, and never cut to its
+       *  first line. Nothing else in the pipeline runs: no model call, no turn. */
       async function runPrompt(ctx: SlashActionCtx): Promise<void> {
         const resolved = await withSlashOutput(ctx)
 
@@ -631,21 +631,25 @@ export function useSlashCommand(deps: SlashCommandDeps) {
         const replyTo = replyTargetFor(sessionId) ?? replyTargetFor(storedSessionId)
 
         try {
-          const result = await requestGateway<{ ui_feedback?: { text?: string } }>('prompt.submit', {
+          const result = await requestGateway<{
+            ui_feedback?: { action?: string; lines?: string[]; text?: string }
+          }>('prompt.submit', {
             session_id: sessionId,
             text: ctx.command,
             ...(replyTo ? { reply_to: replyToWire(replyTo) } : {})
           })
-          const line = result?.ui_feedback?.text?.trim()
+          const answer = result?.ui_feedback
+          // `lines` is the whole answer; `text` is only its first line, kept for older gateways.
+          const lines = answer?.lines?.length ? answer.lines : answer?.text ? [answer.text] : []
+          const block = uiFeedbackBlock(lines, answer?.action ?? '')
 
-          if (!line) {
+          if (!block) {
             resolved.render(`/${ctx.name}: no output`)
 
             return
           }
 
-          resolved.appendCommand(ctx.command)
-          resolved.renderPlain(line)
+          resolved.renderFeedback(ctx.command, block)
 
           if (replyTo) {
             clearReplyTarget(sessionId)
