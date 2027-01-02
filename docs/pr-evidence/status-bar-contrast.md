@@ -1,5 +1,12 @@
 # Status bar contrast, measured from the artwork assets
 
+> **This is an offline model, not an app measurement.** It is what the maths in
+> `status-bar-contrast.ts` says the bar should read, computed from the shipped artwork files and the
+> token values the CSS declares. A render of the running app at head `530dbe88` showed no change at
+> all (the bar moved and the scrim stayed at 0) because the hook never reached the plan; the four
+> defects behind that are fixed, and the real numbers have to be measured again in the app before
+> anything here is quoted as the result.
+
 Every number below comes from the artwork files the app ships (`apps/desktop/src/assets/`),
 the geometry `portal-artwork.css` paints them with, and the maths in `status-bar-contrast.ts`.
 Window 1440x900, the bar's band is the 20px strip 13px above the window's bottom edge
