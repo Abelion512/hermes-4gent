@@ -9,16 +9,16 @@
  * colours it has today.
  */
 
-import { useEffect, type RefObject } from 'react'
+import { type RefObject, useEffect } from 'react'
 
 import { artworkRect, sampleBox, samplePixels } from './status-bar-artwork'
 import {
-  DIMMEST_BRIGHTNESS,
+  type ContrastPlan,
   contrastRatio,
+  DIMMEST_BRIGHTNESS,
   over,
   parseColour,
   planContrast,
-  type ContrastPlan,
   type Rgb
 } from './status-bar-contrast'
 
