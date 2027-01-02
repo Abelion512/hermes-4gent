@@ -107,6 +107,8 @@ class InMemoryFeedbackRepository:
             raise ValueError("a fixed row needs a ref (PR number, PR URL or commit sha)")
         if status == "wontfix" and not ref:
             raise ValueError("a wontfix row needs the reason in ref")
+        if status == FEEDBACK_INITIAL_STATUS and not owner:
+            raise ValueError("releasing a claim needs the owner that claimed it")
         row = self._row(session_id, row_id)
         if row is None or row["status"] not in _MOVE_FROM[status]:
             return False
@@ -114,8 +116,9 @@ class InMemoryFeedbackRepository:
             # Releasing a claim is the claimant's own move, never a third party's.
             return False
         row["status"] = status
-        # A release hands the row back unowned; every other move records whoever holds it now.
-        row["owner"] = None if status == FEEDBACK_INITIAL_STATUS else owner
+        # A release hands the row back unowned; every other move records whoever holds it now, and a
+        # close that names nobody keeps the owner the row already had.
+        row["owner"] = None if status == FEEDBACK_INITIAL_STATUS else (owner or row["owner"])
         row["ref"] = ref
         row["updated_ts"] = time.time() if now is None else float(now)
         return True
