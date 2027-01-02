@@ -17,6 +17,7 @@
    top and bottom, a taller one the sides, a larger one scales it all up. A wide window shifts the
    figure artworks right by Figma's docked-sidebar amount (03 · Workspace/Session). */
 :root[data-shell='portal'] {
+  --portal-artwork-ground-paper: #efe4cf;
   --artwork-unit: max(calc(100vw / 1280), calc(100vh / 880));
   --artwork-docked: 0;
   --artwork-shift: 0;
@@ -243,7 +244,7 @@
    92%, which leaves the plate almost nothing to show through. Under an artwork the veil keeps the
    theme's own tone at 15%: measured on Paper Warm and Paper Gray, the plate separates from the
    surface by 40 levels at full brightness (8 at 20%), and text over it stays above 7:1. */
-:root[data-shell='portal']:not(.dark):not([data-hermes-theme='portal']):not([data-custom-skin]) {
+:root[data-shell='portal']:not(.dark):not([data-custom-skin]) {
   --portal-surface-stage-veil: color-mix(in srgb, var(--theme-background-seed) 10%, transparent);
   --portal-surface-stage-veil-conversation: color-mix(in srgb, var(--theme-background-seed) 10%, transparent);
 }
@@ -378,7 +379,9 @@
     [data-artwork-light='karborn']
   ) {
   /* No canvas of its own: the plate multiplies onto whatever surface the active theme paints, so a
-     Paper theme's cream or grey shows through the engraving instead of a baked-in off-white. */
+     Paper theme's cream or grey shows through the engraving instead of a baked-in off-white. The
+     Portal palette's own light ground is warm paper, not the cold off-white the plates were drawn on. */
+  --portal-surface-canvas: var(--portal-artwork-ground-paper);
   --artwork-over: linear-gradient(color-mix(in srgb, var(--portal-surface-canvas) 6%, transparent));
   --artwork-image-blend: multiply;
   --artwork-x: -5;
