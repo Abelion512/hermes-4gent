@@ -176,15 +176,13 @@ def _staged_attachments(session: Any) -> list[str]:
     return [*(session.get("attached_images") or ()), *(session.get("attached_media") or ())]
 
 
-def _attachment_refusal(session: Any, count: int) -> dict:
+def _attachment_refusal(count: int) -> dict:
     """A command's answer when files are staged: say so, keep the files, name the next steps.
 
-    Nothing has taken the files yet, so leaving them staged is the hand-back; a claim that did
-    take them (a queued turn) gets them returned by ``TurnClaim.hand_back_attachments``.
+    Leaving them staged is the hand-back: a command answers before ``TurnClaim`` runs, so nothing
+    has taken them. A claim that already took its own keeps them — those belong to the running
+    turn, and putting them back would run that turn without its images.
     """
-    claim = session.get("_turn_claim") if isinstance(session, dict) else None
-    if claim is not None and hasattr(claim, "hand_back_attachments"):
-        claim.hand_back_attachments(session)
     return {
         "action": "help",
         "attachments_kept": count,
@@ -208,7 +206,7 @@ def ui_feedback_body(text: Any, sid: str, params: Any, session: Any, *,
 
     files = _staged_attachments(session)
     if files:
-        return _attachment_refusal(session, len(files))
+        return _attachment_refusal(len(files))
 
     if action == "help" or (action == "bad" and tag not in UI_TAGS):
         return {"action": "help", "text": USAGE_TEXT}

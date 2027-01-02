@@ -4,10 +4,12 @@ The store's ``feedback`` repository is faked here: these tests pin the command's
 SQLite. The table and its verbs come from the protocol (``persistence/gateway/feedback.py``).
 """
 import contextlib
+import threading
 
 import pytest
 
 from persistence.gateway.feedback import ModelFeedback
+from tui_gateway.turn_claim import TurnClaim
 from tui_gateway.ui_feedback import (
     NO_ANSWER_TEXT,
     USAGE_TEXT,
@@ -204,22 +206,18 @@ def test_ui_refuses_attachments_and_leaves_them_staged():
     assert session["attached_media"] == ["/tmp/two.mp4"]
 
 
-def test_ui_refusal_hands_back_what_a_claim_already_took():
-    class Claim:
-        def __init__(self):
-            self.handed = 0
+def test_ui_refusal_leaves_a_running_turns_attachments_alone():
+    # A claim that already took its own keeps them: the /ui reply must not run that turn blind.
+    session = {"history": [], "history_lock": threading.Lock(), "attached_images": ["/tmp/a.png"]}
+    claim = TurnClaim(session, take_attachments=True)
+    session["_turn_claim"] = claim
+    session["attached_images"] = ["/tmp/b.png"]  # staged after the claim took its own
 
-        def hand_back_attachments(self, session):
-            self.handed += 1
-            session["attached_images"] = ["/tmp/one.png"]
-
-    claim = Claim()
-    session = {"history": [], "attached_images": ["/tmp/one.png"], "_turn_claim": claim}
-
-    body = ui_feedback_body("/ui stats", "s1", {}, session)
+    body = ui_feedback_body("/ui ok", "s1", {}, session)
 
     assert body["attachments_kept"] == 1
-    assert claim.handed == 1
+    assert session["attached_images"] == ["/tmp/b.png"]
+    assert claim.take_attachments() == ["/tmp/a.png"]
 
 
 def test_ui_with_nothing_staged_still_answers():
