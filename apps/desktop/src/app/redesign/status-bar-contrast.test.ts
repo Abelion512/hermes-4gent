@@ -37,9 +37,7 @@ describe('the contrast maths the bar plans with', () => {
   it('pulls a dimmed pair toward 1:1, which is why the plan is computed at 20% brightness', () => {
     // A display at 20% emits a fifth of the light; WCAG's +0.05 floor does not scale with it.
     expect(dimmedContrast({ r: 255, g: 255, b: 255 }, { r: 0, g: 0, b: 0 }, 0.2)).toBeCloseTo(5, 6)
-    expect(dimmedContrast(WHITE_INK, BRIGHT_ART[0], 0.2)).toBeLessThan(
-      contrastRatio(WHITE_INK, BRIGHT_ART[0])
-    )
+    expect(dimmedContrast(WHITE_INK, BRIGHT_ART[0], 0.2)).toBeLessThan(contrastRatio(WHITE_INK, BRIGHT_ART[0]))
   })
 
   it('composites a translucent chip over the art the way the browser does', () => {
@@ -163,7 +161,10 @@ describe('the plan the bar follows', () => {
 
   it('says so when nothing can clear the floor, rather than pretending', () => {
     const plan = planContrast({
-      backdrops: [{ r: 0, g: 0, b: 0 }, { r: 255, g: 255, b: 255 }],
+      backdrops: [
+        { r: 0, g: 0, b: 0 },
+        { r: 255, g: 255, b: 255 }
+      ],
       ink: WHITE_INK,
       scrims: [],
       brightness: 1
@@ -181,8 +182,7 @@ describe('the plan the bar follows', () => {
   })
 })
 
-const clamp = (value: number, low: number, high: number): number =>
-  value < low ? low : value > high ? high : value
+const clamp = (value: number, low: number, high: number): number => (value < low ? low : value > high ? high : value)
 
 const evaluated = (
   request: {
@@ -231,8 +231,7 @@ const randomRgb = (rand: () => number) => ({
   b: Math.floor(rand() * 256)
 })
 
-const randomBackdrops = (rand: () => number, count: number) =>
-  Array.from({ length: count }, () => randomRgb(rand))
+const randomBackdrops = (rand: () => number, count: number) => Array.from({ length: count }, () => randomRgb(rand))
 
 describe('stress: parsing never guesses or throws', () => {
   it('reads the additional colour forms the theme tokens can compute to', () => {
@@ -306,7 +305,10 @@ describe('stress: parsing never guesses or throws', () => {
       const seed = seeds[index % seeds.length]
       const cut = Math.floor(rand() * (seed.length + 1))
       const noise = alphabet[Math.floor(rand() * alphabet.length)]
-      const value = rand() < 0.5 ? seed.slice(0, cut) + noise + seed.slice(cut) : seed.replace(/./g, () => alphabet[Math.floor(rand() * alphabet.length)])
+      const value =
+        rand() < 0.5
+          ? seed.slice(0, cut) + noise + seed.slice(cut)
+          : seed.replace(/./g, () => alphabet[Math.floor(rand() * alphabet.length)])
 
       let parsed: ReturnType<typeof parseColour>
 
@@ -403,10 +405,7 @@ describe('stress: the plan keeps its promises over random inputs', () => {
       expect(Number.isFinite(plan.worst)).toBe(true)
       expect(plan.worst).toBeGreaterThanOrEqual(1)
       expect(plan.worst).toBeLessThanOrEqual(21 + 1e-9)
-      expect(plan.worst).toBeCloseTo(
-        evaluated(request, plan.ink, plan.scrim, plan.alpha, plan.opacity),
-        6
-      )
+      expect(plan.worst).toBeCloseTo(evaluated(request, plan.ink, plan.scrim, plan.alpha, plan.opacity), 6)
 
       if (plan.met) {
         expect(plan.worst).toBeGreaterThanOrEqual(CONTRAST_TARGET - 1e-9)
@@ -440,7 +439,9 @@ describe('stress: the plan keeps its promises over random inputs', () => {
     const plan = planContrast(request)
 
     expect(plan.worst).toBeCloseTo(evaluated(request, plan.ink, plan.scrim, plan.alpha, plan.opacity), 6)
-    expect(planContrast({ ...request, backdrops: [request.backdrops[0], request.backdrops[1], request.backdrops[0]] })).toEqual(plan)
+    expect(
+      planContrast({ ...request, backdrops: [request.backdrops[0], request.backdrops[1], request.backdrops[0]] })
+    ).toEqual(plan)
   })
 
   it('handles a 64-sample artwork with several scrims', () => {
@@ -487,9 +488,7 @@ describe('stress: the plan keeps its promises over random inputs', () => {
       expect(plan.met === true || plan.met === false).toBe(true)
     }
 
-    expect(planContrast({ ...base, target: Number.NaN })).toEqual(
-      planContrast({ ...base, target: CONTRAST_TARGET })
-    )
+    expect(planContrast({ ...base, target: Number.NaN })).toEqual(planContrast({ ...base, target: CONTRAST_TARGET }))
   })
 
   it('says nothing was sampled when there is no artwork behind the bar', () => {
@@ -506,7 +505,11 @@ describe('stress: the plan keeps its promises over random inputs', () => {
 describe('stress: scrimAlpha returns the smallest opacity that clears the floor', () => {
   it('returns zero when the request already reads', () => {
     expect(
-      scrimAlpha({ backdrops: DARK_ART, ink: WHITE_INK, scrims: [], brightness: 1 }, { r: 13, g: 13, b: 14 }, CONTRAST_TARGET)
+      scrimAlpha(
+        { backdrops: DARK_ART, ink: WHITE_INK, scrims: [], brightness: 1 },
+        { r: 13, g: 13, b: 14 },
+        CONTRAST_TARGET
+      )
     ).toBe(0)
   })
 
@@ -538,9 +541,7 @@ describe('stress: scrimAlpha returns the smallest opacity that clears the floor'
       )
 
       if (alpha > 0) {
-        expect(evaluated(request, request.ink, scrim, alpha - 0.005, request.opacity)).toBeLessThan(
-          CONTRAST_TARGET
-        )
+        expect(evaluated(request, request.ink, scrim, alpha - 0.005, request.opacity)).toBeLessThan(CONTRAST_TARGET)
       }
     }
   })

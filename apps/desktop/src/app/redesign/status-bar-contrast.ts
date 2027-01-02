@@ -34,8 +34,7 @@ const RGB_SPAN = 441.673
 export const WHITE: Rgb = { r: 255, g: 255, b: 255 }
 export const NEAR_BLACK: Rgb = { r: 17, g: 17, b: 17 }
 
-const clamp = (value: number, low: number, high: number): number =>
-  value < low ? low : value > high ? high : value
+const clamp = (value: number, low: number, high: number): number => (value < low ? low : value > high ? high : value)
 
 /** The sRGB transfer function's inverse, per WCAG 2.2 relative luminance. */
 export function channelToLinear(channel: number): number {
@@ -45,11 +44,7 @@ export function channelToLinear(channel: number): number {
 }
 
 export function relativeLuminance(colour: Rgb): number {
-  return (
-    0.2126 * channelToLinear(colour.r) +
-    0.7152 * channelToLinear(colour.g) +
-    0.0722 * channelToLinear(colour.b)
-  )
+  return 0.2126 * channelToLinear(colour.r) + 0.7152 * channelToLinear(colour.g) + 0.0722 * channelToLinear(colour.b)
 }
 
 export function contrastRatio(a: Rgb, b: Rgb): number {
@@ -179,7 +174,7 @@ function oklchToSrgb(l: number, c: number, hDeg: number): Rgb {
 }
 
 function hslToSrgb(hDeg: number, s: number, l: number): Rgb {
-  const h = ((((hDeg % 360) + 360) % 360) / 360)
+  const h = (((hDeg % 360) + 360) % 360) / 360
   const saturation = clamp(s, 0, 1)
   const lightness = clamp(l, 0, 1)
 
@@ -535,12 +530,7 @@ function dedupeScrims(scrims: readonly Rgb[]): Rgb[] {
   return unique
 }
 
-function inkCandidate(
-  request: ContrastRequest,
-  step: OpacityStep,
-  ink: Rgb,
-  target: number
-): ContrastPlan | null {
+function inkCandidate(request: ContrastRequest, step: OpacityStep, ink: Rgb, target: number): ContrastPlan | null {
   const worst = worstRatio(step.surface, ink, null, 0)
 
   if (worst < target) {
@@ -549,8 +539,7 @@ function inkCandidate(
 
   const inkCost = meanDistance(
     request.backdrops.map(
-      (art, index) =>
-        [shown(request.ink, art, step.opacity), shown(ink, art, step.opacity)] as const
+      (art, index) => [shown(request.ink, art, step.opacity), shown(ink, art, step.opacity)] as const
     )
   )
 
@@ -566,12 +555,7 @@ function inkCandidate(
   }
 }
 
-function scrimCandidate(
-  request: ContrastRequest,
-  step: OpacityStep,
-  scrim: Rgb,
-  target: number
-): ContrastPlan | null {
+function scrimCandidate(request: ContrastRequest, step: OpacityStep, scrim: Rgb, target: number): ContrastPlan | null {
   const alpha = scrimAlpha(step.surface, scrim, target)
 
   if (alpha === null) {
@@ -580,11 +564,7 @@ function scrimCandidate(
 
   const scrimCost = meanDistance(
     request.backdrops.map(
-      (art, index) =>
-        [
-          step.before[index],
-          shown(painted(art, request.fill, scrim, alpha), art, step.opacity)
-        ] as const
+      (art, index) => [step.before[index], shown(painted(art, request.fill, scrim, alpha), art, step.opacity)] as const
     )
   )
 
@@ -600,27 +580,17 @@ function scrimCandidate(
   }
 }
 
-function opacityStep(
-  request: ContrastRequest,
-  resting: number,
-  opacity: number
-): OpacityStep {
+function opacityStep(request: ContrastRequest, resting: number, opacity: number): OpacityStep {
   const base = request.backdrops.map(art => painted(art, request.fill, null, 0))
   const opacityCost = meanDistance(
-    request.backdrops.map(
-      (art, index) => [shown(base[index], art, resting), shown(base[index], art, opacity)] as const
-    )
+    request.backdrops.map((art, index) => [shown(base[index], art, resting), shown(base[index], art, opacity)] as const)
   )
   const before = request.backdrops.map((art, index) => shown(base[index], art, opacity))
 
   return { surface: { ...request, opacity }, opacity, before, opacityCost }
 }
 
-function unattainablePlan(
-  request: ContrastRequest,
-  backdrops: readonly Rgb[],
-  resting: number
-): ContrastPlan {
+function unattainablePlan(request: ContrastRequest, backdrops: readonly Rgb[], resting: number): ContrastPlan {
   const best = [WHITE, NEAR_BLACK]
     .map(ink => ({ ink, worst: worstRatio({ ...request, opacity: resting }, ink, null, 0) }))
     .sort((a, b) => b.worst - a.worst)[0]
@@ -633,11 +603,7 @@ function unattainablePlan(
     opacity: resting,
     worst: best.worst,
     met: false,
-    cost: meanDistance(
-      backdrops.map(
-        art => [shown(request.ink, art, resting), shown(best.ink, art, resting)] as const
-      )
-    )
+    cost: meanDistance(backdrops.map(art => [shown(request.ink, art, resting), shown(best.ink, art, resting)] as const))
   }
 }
 

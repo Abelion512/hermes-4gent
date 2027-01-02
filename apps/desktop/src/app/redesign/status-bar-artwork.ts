@@ -56,7 +56,13 @@ export function sampleBox(surface: Rect, art: Rect, image: Size): Rect | null {
     image.height
   ]
 
-  if (finite.some(value => !Number.isFinite(value)) || art.width <= 0 || art.height <= 0 || image.width <= 0 || image.height <= 0) {
+  if (
+    finite.some(value => !Number.isFinite(value)) ||
+    art.width <= 0 ||
+    art.height <= 0 ||
+    image.width <= 0 ||
+    image.height <= 0
+  ) {
     return null
   }
 
@@ -71,8 +77,7 @@ export function sampleBox(surface: Rect, art: Rect, image: Size): Rect | null {
 
   const scaleX = image.width / art.width
   const scaleY = image.height / art.height
-  const clampEdge = (value: number, limit: number): number =>
-    value < 0 ? 0 : value > limit ? limit : value
+  const clampEdge = (value: number, limit: number): number => (value < 0 ? 0 : value > limit ? limit : value)
   const boxLeft = clampEdge((left - art.left) * scaleX, image.width)
   const boxTop = clampEdge((top - art.top) * scaleY, image.height)
   const boxRight = clampEdge((right - art.left) * scaleX, image.width)
@@ -95,12 +100,7 @@ export function sampleBox(surface: Rect, art: Rect, image: Size): Rect | null {
  * band's worst corner is what decides the contrast. Returns null where no 2D context is available
  * (a test, a locked-down renderer), and the caller then leaves the bar alone.
  */
-export function samplePixels(
-  image: CanvasImageSource,
-  source: Rect,
-  columns: number,
-  rows: number
-): Rgb[] | null {
+export function samplePixels(image: CanvasImageSource, source: Rect, columns: number, rows: number): Rgb[] | null {
   if (!Number.isFinite(columns) || !Number.isFinite(rows) || columns < 1 || rows < 1) {
     return null
   }

@@ -12,14 +12,7 @@
 import { type RefObject, useEffect } from 'react'
 
 import { artworkRect, sampleBox, samplePixels } from './status-bar-artwork'
-import {
-  type ContrastPlan,
-  DIMMEST_BRIGHTNESS,
-  over,
-  parseColour,
-  planContrast,
-  type Rgb
-} from './status-bar-contrast'
+import { type ContrastPlan, DIMMEST_BRIGHTNESS, over, parseColour, planContrast, type Rgb } from './status-bar-contrast'
 
 const COLUMNS = 16
 const ROWS = 4
@@ -93,16 +86,7 @@ function readArtwork(root: HTMLElement, surface: Element): SurfaceReading | null
   const w = numberVar(style, '--artwork-w')
   const h = numberVar(style, '--artwork-h')
 
-  if (
-    !Number.isFinite(unit) ||
-    unit <= 0 ||
-    x === null ||
-    y === null ||
-    w === null ||
-    h === null ||
-    w <= 0 ||
-    h <= 0
-  ) {
+  if (!Number.isFinite(unit) || unit <= 0 || x === null || y === null || w === null || h === null || w <= 0 || h <= 0) {
     return null
   }
 
@@ -148,7 +132,10 @@ function artworkBackdrops(art: SurfaceReading, image: HTMLImageElement): Rgb[] |
 
 export function applyPlan(surface: HTMLElement, plan: ContrastPlan): void {
   surface.style.setProperty('--status-bar-ink', `rgb(${plan.ink.r} ${plan.ink.g} ${plan.ink.b})`)
-  surface.style.setProperty('--status-bar-scrim', plan.scrim ? `rgb(${plan.scrim.r} ${plan.scrim.g} ${plan.scrim.b})` : 'transparent')
+  surface.style.setProperty(
+    '--status-bar-scrim',
+    plan.scrim ? `rgb(${plan.scrim.r} ${plan.scrim.g} ${plan.scrim.b})` : 'transparent'
+  )
   surface.style.setProperty('--status-bar-scrim-alpha', String(plan.alpha))
 
   // The resting opacity is the bar's own (it wakes on hover); pinning it is the last step, taken only

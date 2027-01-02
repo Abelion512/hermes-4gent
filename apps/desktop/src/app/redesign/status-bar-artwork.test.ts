@@ -59,9 +59,13 @@ describe('the artwork geometry the bar is sampled against', () => {
     expect(sampleBox({ left: 0, top: 0, width: 100, height: 100 }, art, { width: 800, height: 400 })).toBeNull()
     expect(sampleBox({ left: 500, top: 50, width: 100, height: 100 }, art, { width: 800, height: 400 })).toBeNull()
     expect(sampleBox({ left: 100, top: 250, width: 100, height: 10 }, art, { width: 800, height: 400 })).toBeNull()
-    expect(sampleBox({ left: 100, top: 50, width: 100, height: 10 }, { ...art, width: 0 }, { width: 800, height: 400 })).toBeNull()
+    expect(
+      sampleBox({ left: 100, top: 50, width: 100, height: 10 }, { ...art, width: 0 }, { width: 800, height: 400 })
+    ).toBeNull()
     expect(sampleBox({ left: 100, top: 50, width: 100, height: 10 }, art, { width: 0, height: 400 })).toBeNull()
-    expect(sampleBox({ left: Number.NaN, top: 50, width: 100, height: 10 }, art, { width: 800, height: 400 })).toBeNull()
+    expect(
+      sampleBox({ left: Number.NaN, top: 50, width: 100, height: 10 }, art, { width: 800, height: 400 })
+    ).toBeNull()
     expect(sampleBox({ left: 100, top: 50, width: -10, height: 10 }, art, { width: 800, height: 400 })).toBeNull()
   })
 
