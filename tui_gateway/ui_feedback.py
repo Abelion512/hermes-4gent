@@ -183,6 +183,36 @@ def _history_message_id(message: dict[str, Any]) -> Optional[str]:
     return None
 
 
+# A reloaded transcript reads a session's verdicts in one go. Bounded like every other read: a chat with
+# more than this many verdicts is already past what `/ui list` shows on one screen.
+TRANSCRIPT_ROWS_LIMIT = 500
+
+
+def feedback_rows(feedback: Any, session_id: str, *, limit: int = TRANSCRIPT_ROWS_LIMIT) -> list[dict[str, Any]]:
+    """The session's stored verdicts as transcript rows, oldest first.
+
+    A row is the line the live command drew: the typed `/ui` line and the answer `prompt.submit` gave, so the
+    client formats it with the same helpers and a reloaded row looks exactly like the one written live. The
+    rows travel in a read payload only — nothing here is written back into the transcript, so the model never
+    sees them. The stored note is already cut to what was saved, so a reloaded row cannot say it was.
+    """
+    return [_transcript_row(entry) for entry in reversed(feedback.recent(session_id, limit=limit))]
+
+
+def _transcript_row(entry: Any) -> dict[str, Any]:
+    command = UiFeedbackCommand(action=entry.verdict, tag=entry.tag, target_index=entry.target_index, note=entry.note)
+    typed = f"/ui {command.action}" + (f" {command.tag}" if command.tag else "")
+    if command.target_index is not None:
+        typed += f" {command.target_index}"
+    if command.note:
+        typed += f"{NOTE_SEPARATOR}{command.note}"
+    answer: dict[str, Any] = {"action": command.action}
+    if command.tag:
+        answer["tag"] = command.tag
+    answer["text"] = _confirm(command)
+    return {"ts": entry.ts, "command": typed, "answer": answer}
+
+
 def _confirm(command: UiFeedbackCommand) -> str:
     if command.action != "bad" or not command.tag:
         return f"feedback sent · {command.action}"
