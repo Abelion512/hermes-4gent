@@ -29,11 +29,13 @@ export const ARTWORKS = [
 export type Artwork = (typeof ARTWORKS)[number]
 export type ArtworkMode = 'dark' | 'light'
 
-/** Light draws two of them (Brand rows "Light/Ascend" and "Light/Wing", the latter Vanilla's hatch);
- *  the Brand page draws no light version of the others. */
+/** Both themes draw the whole set. Figma's Brand page only drew light versions of Ascend and Vanilla,
+ *  so seven of the others carry a light plate made for this app (assets/artwork-*-light.avif): the same
+ *  subject printed as a muted ink-blue engraving on off-white paper. Wing needs none: its plate is
+ *  already an ink engraving on paper, and light draws that same file. */
 const MODE_ARTWORKS: Record<ArtworkMode, ReadonlySet<Artwork>> = {
   dark: new Set(ARTWORKS),
-  light: new Set(['vanilla', 'ascend'])
+  light: new Set(ARTWORKS)
 }
 
 /** The first artwork after `previous` in the cycle that `mode` draws; the cycle's first without one. */

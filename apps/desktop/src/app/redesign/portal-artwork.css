@@ -304,6 +304,69 @@
   --artwork-repeat: repeat-x;
 }
 
+/* ── Light plates ───────────────────────────────────────────────────────────────────────────── */
+
+/* The seven artworks the Brand page drew only in dark carry a light plate of their own: the same
+   subject printed as a muted ink-blue engraving on off-white paper (assets/artwork-*-light.avif).
+   Each is laid as the onboarding's 2048 square — a 1280 square at y -205, grown 5px past the bezel —
+   and veiled back toward the light ground, so the shell reads as paper rather than as a picture. */
+:root[data-shell='portal']:not(.dark):not([data-custom-skin]):is(
+    [data-artwork-light='cathedral'],
+    [data-artwork-light='forest'],
+    [data-artwork-light='sword'],
+    [data-artwork-light='throne'],
+    [data-artwork-light='lattice'],
+    [data-artwork-light='angel'],
+    [data-artwork-light='karborn']
+  ) {
+  --portal-surface-canvas: var(--portal-artwork-ground-light);
+  --artwork-over: linear-gradient(color-mix(in srgb, var(--portal-surface-canvas) 40%, transparent));
+  --artwork-x: -5;
+  --artwork-y: -205;
+  --artwork-w: 1280;
+  --artwork-h: 1280;
+}
+
+:root[data-shell='portal']:not(.dark):not([data-custom-skin])[data-artwork-light='cathedral'] {
+  --artwork-image: url('../../assets/artwork-cathedral-light.avif');
+}
+
+:root[data-shell='portal']:not(.dark):not([data-custom-skin])[data-artwork-light='forest'] {
+  --artwork-image: url('../../assets/artwork-forest-light.avif');
+}
+
+:root[data-shell='portal']:not(.dark):not([data-custom-skin])[data-artwork-light='sword'] {
+  --artwork-image: url('../../assets/artwork-sword-light.avif');
+}
+
+:root[data-shell='portal']:not(.dark):not([data-custom-skin])[data-artwork-light='throne'] {
+  --artwork-image: url('../../assets/artwork-throne-light.avif');
+}
+
+:root[data-shell='portal']:not(.dark):not([data-custom-skin])[data-artwork-light='lattice'] {
+  --artwork-image: url('../../assets/artwork-lattice-light.avif');
+}
+
+:root[data-shell='portal']:not(.dark):not([data-custom-skin])[data-artwork-light='angel'] {
+  --artwork-image: url('../../assets/artwork-angel-light.avif');
+}
+
+:root[data-shell='portal']:not(.dark):not([data-custom-skin])[data-artwork-light='karborn'] {
+  --artwork-image: url('../../assets/artwork-karborn-light.avif');
+}
+
+/* Light Wing keeps its own plate: the wing file is already an ink engraving on paper, so light draws
+   the same asset at Wing's geometry, veiled back like the plates above. */
+:root[data-shell='portal']:not(.dark):not([data-custom-skin])[data-artwork-light='wing'] {
+  --portal-surface-canvas: var(--portal-artwork-ground-light);
+  --artwork-image: url('../../assets/artwork-wing.avif');
+  --artwork-over: linear-gradient(color-mix(in srgb, var(--portal-surface-canvas) 25%, transparent));
+  --artwork-x: -169.09;
+  --artwork-y: -307.08;
+  --artwork-w: 1548.18;
+  --artwork-h: 1548.18;
+}
+
 /* ── Thumbnails ("Make it yours" 18695:18095) ─────────────────────────────────────────────── */
 
 /* Each artwork's card in the first-time splash's picker (app/discovery/make-it-yours.tsx):
@@ -361,6 +424,36 @@
     var(--discovery-artwork-image) center / cover no-repeat;
   background-color: var(--portal-artwork-ground-light);
   background-blend-mode: lighten, saturation, difference;
+}
+
+/* Light draws every artwork now, and its plates are pale: a card shows that artwork's light
+   thumbnail in light, so what the picker offers is what light paints. */
+:root[data-shell='portal']:not(.dark) .discovery-artwork[data-artwork='cathedral'] {
+  --discovery-artwork-image: url('../../assets/artwork-cathedral-light-thumb.avif');
+}
+
+:root[data-shell='portal']:not(.dark) .discovery-artwork[data-artwork='forest'] {
+  --discovery-artwork-image: url('../../assets/artwork-forest-light-thumb.avif');
+}
+
+:root[data-shell='portal']:not(.dark) .discovery-artwork[data-artwork='sword'] {
+  --discovery-artwork-image: url('../../assets/artwork-sword-light-thumb.avif');
+}
+
+:root[data-shell='portal']:not(.dark) .discovery-artwork[data-artwork='throne'] {
+  --discovery-artwork-image: url('../../assets/artwork-throne-light-thumb.avif');
+}
+
+:root[data-shell='portal']:not(.dark) .discovery-artwork[data-artwork='lattice'] {
+  --discovery-artwork-image: url('../../assets/artwork-lattice-light-thumb.avif');
+}
+
+:root[data-shell='portal']:not(.dark) .discovery-artwork[data-artwork='angel'] {
+  --discovery-artwork-image: url('../../assets/artwork-angel-light-thumb.avif');
+}
+
+:root[data-shell='portal']:not(.dark) .discovery-artwork[data-artwork='karborn'] {
+  --discovery-artwork-image: url('../../assets/artwork-karborn-light-thumb.avif');
 }
 
 /* ── Painters ─────────────────────────────────────────────────────────────────────────────── */

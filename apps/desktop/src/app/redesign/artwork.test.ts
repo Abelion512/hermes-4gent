@@ -40,8 +40,8 @@ describe('the launch rotation', () => {
     expect(launches('dark', 11)).toEqual([...ARTWORKS, 'ascend'])
   })
 
-  it('alternates the two light artworks', () => {
-    expect(launches('light', 4)).toEqual(['ascend', 'vanilla', 'ascend', 'vanilla'])
+  it('walks every light artwork too, now that each one has a light plate', () => {
+    expect(launches('light', 11)).toEqual([...ARTWORKS, 'ascend'])
   })
 
   it('never paints the same artwork on two launches in a row, even across a theme change', () => {
@@ -69,13 +69,13 @@ describe('the launch rotation', () => {
     expect(artworkForLaunch('garbage', 'now', 'light').artwork).toBe('ascend')
   })
 
-  it('maps a pick onto the other theme by name, else to the next artwork that theme draws', () => {
+  it('keeps a pick in both themes, every artwork now having a plate in each', () => {
     expect(artworkForMode('vanilla', 'light')).toBe('vanilla')
     expect(artworkForMode('ascend', 'light')).toBe('ascend')
-    expect(artworkForMode('wing', 'light')).toBe('vanilla')
-    expect(artworkForMode('angel', 'light')).toBe('vanilla')
-    expect(artworkForMode('throne', 'light')).toBe('vanilla')
-    expect(artworkForMode('karborn', 'light')).toBe('vanilla')
+    expect(artworkForMode('wing', 'light')).toBe('wing')
+    expect(artworkForMode('angel', 'light')).toBe('angel')
+    expect(artworkForMode('throne', 'light')).toBe('throne')
+    expect(artworkForMode('karborn', 'light')).toBe('karborn')
     expect(artworkForMode('karborn', 'dark')).toBe('karborn')
     expect(nextArtwork('karborn', 'dark')).toBe('vanilla')
   })
@@ -121,7 +121,7 @@ describe('installArtworkAttributes', () => {
     dispose = installArtworkAttributes(root)
 
     expect(root.dataset.artworkDark).toBe('karborn')
-    expect(root.dataset.artworkLight).toBe('vanilla')
+    expect(root.dataset.artworkLight).toBe('karborn')
     expect(JSON.parse(localStorage.getItem(ARTWORK_KEY) ?? 'null')).toMatchObject({ artwork: 'karborn' })
   })
 
@@ -160,10 +160,10 @@ describe('installArtworkAttributes', () => {
     dispose = installArtworkAttributes(root)
     chooseArtwork('karborn')
 
-    // Light does not draw Karborn: it paints the next artwork it does, as a theme switch would.
+    // Both themes draw Karborn now, so a pick paints itself in each.
     expect(root.dataset.artworkDark).toBe('karborn')
-    expect(root.dataset.artworkLight).toBe('vanilla')
-    expect($paintedArtwork.get()).toEqual({ dark: 'karborn', light: 'vanilla' })
+    expect(root.dataset.artworkLight).toBe('karborn')
+    expect($paintedArtwork.get()).toEqual({ dark: 'karborn', light: 'karborn' })
     expect(localStorage.getItem(ARTWORK_CHOICE_KEY)).toBe('karborn')
   })
 
@@ -254,6 +254,6 @@ describe('appearanceArtBucket', () => {
 describe('artworksFor', () => {
   it('offers only what the mode draws, in the cycle order', () => {
     expect(artworksFor('dark')).toEqual(ARTWORKS)
-    expect(artworksFor('light')).toEqual(['ascend', 'vanilla'])
+    expect(artworksFor('light')).toEqual(ARTWORKS)
   })
 })
