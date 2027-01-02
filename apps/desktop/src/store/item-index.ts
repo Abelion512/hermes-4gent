@@ -679,7 +679,8 @@ async function runRefresh(owner: string): Promise<void> {
 
   try {
     const list = await listAllProfileSessions(INDEXED_CHAT_WINDOW, 1, 'exclude', 'recent', 'all', {
-      excludeSources: libraryExcludedSessionSourceIds()
+      excludeSources: libraryExcludedSessionSourceIds(),
+      includeInternal: true
     })
 
     if (!stillOwner()) {

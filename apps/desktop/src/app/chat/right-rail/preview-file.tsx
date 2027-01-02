@@ -37,6 +37,7 @@ import {
   writeDesktopFileText
 } from '@/lib/desktop-fs'
 import { ExternalLink } from '@/lib/external-link'
+import { parseFrontmatter } from '@/lib/frontmatter'
 import { Check, Pencil, X } from '@/lib/icons'
 import { createMemoizedMathPlugin } from '@/lib/katex-memo'
 import { formatCombo } from '@/lib/keybinds/combo'
@@ -69,26 +70,14 @@ import { $focusedStoredSessionId } from '@/store/session-focus'
 import { notifyWorkspaceChanged } from '@/store/workspace-events'
 
 import { EditorSelectionToChat } from './editor-selection-to-chat'
-import {
-  DiskConflictNotice,
-  type DiskText,
-  fileEditScopeKey,
-  lostBytes,
-  useDiskConflict
-} from './preview-disk-conflict'
+import { DiskConflictNotice, type DiskText, fileEditScopeKey, lostBytes, useDiskConflict } from './preview-disk-conflict'
 import { usePreviewEditShortcut } from './preview-edit-shortcut'
 import { previewFileIsWatched, resolveBinaryPreviewDataUrl } from './preview-file-watch'
 import { useLeaveEdit } from './preview-leave-edit'
 import { type LineSelection, useLineSelection } from './preview-line-selection'
 import { MarkdownSpan } from './preview-math'
 import { type SaveRequest, useQueuedSave } from './preview-queued-save'
-import {
-  EditorPlaceBox,
-  editorStart,
-  readingPlace,
-  type ReadingPlace,
-  RestoreReadingPlace
-} from './preview-reading-place'
+import { EditorPlaceBox, editorStart, readingPlace, type ReadingPlace, RestoreReadingPlace } from './preview-reading-place'
 import { usePreviewSelectAll } from './preview-select-all'
 import { type SourceBodyProps, WrappedSource } from './preview-wrapped-source'
 import { ReportExportMenu } from './report-export-menu'
@@ -112,7 +101,8 @@ const TONE_STYLES: Record<EmptyStateTone, { cube: string; primary: string }> = {
   },
   warning: {
     cube: 'text-ds-warning/70',
-    primary: 'border-ds-warning/40 bg-ds-warning/10 text-ds-warning hover:bg-ds-warning/15'
+    primary:
+      'border-ds-warning/40 bg-ds-warning/10 text-ds-warning hover:bg-ds-warning/15'
   }
 }
 
@@ -429,11 +419,7 @@ const PreviewNoteContext = createContext<{ filePath?: string; sessionId?: string
 const MARKDOWN_LINK_CLASS = 'text-foreground underline underline-offset-2 hover:text-primary'
 
 async function openLinkedNote(target: string, filePath?: string, sessionId?: string) {
-  const preview = await normalizeOrLocalPreviewTarget(
-    target,
-    noteDirectory(filePath),
-    sessionId ? { sessionId } : undefined
-  )
+  const preview = await normalizeOrLocalPreviewTarget(target, noteDirectory(filePath), sessionId ? { sessionId } : undefined)
 
   if (!preview) {
     return
@@ -523,16 +509,34 @@ const PREVIEW_REMARK_PLUGINS = [...Object.values(defaultRemarkPlugins), remarkPr
 const PREVIEW_REHYPE_PLUGINS = [...Object.values(defaultRehypePlugins), rehypePreviewHeadingIds]
 const PREVIEW_REHYPE_PLUGINS_WITH_LINES = [...PREVIEW_REHYPE_PLUGINS, rehypePreviewSourceLines]
 
-export function MarkdownPreview({
-  filePath,
-  sessionId,
-  text
-}: {
-  filePath?: string
-  sessionId?: string
-  text: string
-}) {
-  const mathText = useMemo(() => normalizeFilePreviewMath(text), [text])
+// A note's leading YAML frontmatter is metadata, not prose: as markdown it
+// renders as a rule, one run-on paragraph of `key: value` lines and a
+// setext heading. Show it as a key/value block above the body instead.
+function FrontmatterBlock({ meta }: { meta: [string, string][] }) {
+  return (
+    <div
+      className="mb-3 grid gap-1 rounded-lg border border-(--ui-stroke-tertiary) bg-(--ui-bg-quinary) p-3"
+      data-preview-frontmatter=""
+    >
+      {meta.map(([key, value], index) => (
+        <div className="flex gap-2 text-[0.68rem] leading-4" key={`${index}:${key}`}>
+          <span className="w-28 shrink-0 font-medium text-(--ui-text-tertiary)">{key}</span>
+          <span className="min-w-0 whitespace-pre-wrap break-words text-(--ui-text-secondary)">{value}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function MarkdownPreview({ filePath, sessionId, text }: { filePath?: string; sessionId?: string; text: string }) {
+  // The block's lines stay as blank ones, so every block below keeps its line in the file.
+  const { meta, noteText } = useMemo(() => {
+    const { body, meta } = parseFrontmatter(text)
+
+    return { meta, noteText: '\n'.repeat(text.split('\n').length - body.split('\n').length) + body }
+  }, [text])
+
+  const mathText = useMemo(() => normalizeFilePreviewMath(noteText), [noteText])
   // Math put on lines of its own moves everything below it, so then no block claims a line of the file.
   const sameLines = useMemo(() => mathText.split('\n').length === text.split('\n').length, [mathText, text])
 
@@ -542,9 +546,11 @@ export function MarkdownPreview({
     <PreviewNoteContext.Provider value={note}>
       <div
         className="preview-markdown mx-auto max-w-3xl px-4 py-3 text-sm text-foreground"
+        data-link-chat={sessionId}
         data-preview-markdown=""
         data-selectable-text="true"
       >
+        {meta.length > 0 && <FrontmatterBlock meta={meta} />}
         <Streamdown
           components={MARKDOWN_COMPONENTS}
           controls={false}
@@ -678,9 +684,7 @@ function EditControls({
 
 /** The read view's header row with the edit controls in it. */
 function EditHeader(controls: ComponentProps<typeof EditControls>) {
-  return (
-    <PreviewModeSwitcher active="source" modes={[]} onSelect={() => {}} trailing={<EditControls {...controls} />} />
-  )
+  return <PreviewModeSwitcher active="source" modes={[]} onSelect={() => {}} trailing={<EditControls {...controls} />} />
 }
 
 function SaveError({ reason }: { reason: null | string }) {
@@ -705,12 +709,7 @@ function startLineDrag(event: ReactDragEvent<HTMLElement>, filePath: string, { e
 /** Windowed, syntax-highlighted source. The gutter's line selection produces a
  *  `path:line` composer ref, so it is inert without a `filePath` (artifact
  *  content has no path to reference lines against). */
-export function SourceView({
-  filePath,
-  language,
-  tabId = '',
-  text
-}: {
+export function SourceView({ filePath, language, tabId = '', text }: {
   filePath?: string
   language: string
   tabId?: string
@@ -864,18 +863,8 @@ async function runCoordinatedFileSave(options: {
   sessionId?: string
   source?: TextFileSource
 }): Promise<{ disk: DiskText; kind: 'conflict' } | { kind: 'saved'; writtenDraft: string }> {
-  const {
-    baseline,
-    draftRef,
-    filePath,
-    filePathRef,
-    force,
-    saveScope,
-    saveScopeChangedMessage,
-    saveTarget,
-    sessionId,
-    source
-  } = options
+  const { baseline, draftRef, filePath, filePathRef, force, saveScope, saveScopeChangedMessage, saveTarget, sessionId, source } =
+    options
   const saveRouteKey = desktopFsRequestRouteKey({ sessionScope: { sessionId } })
   const startFileRenameSeq = getFileRenameSeq()
 
@@ -995,21 +984,10 @@ export function PreviewFileActions(file: PreviewFileRef) {
 
 /** A PDF's own toolbar owns its corners, so the file's buttons sit in a header. */
 function PdfHeader(file: PreviewFileRef) {
-  return (
-    <PreviewModeSwitcher active="rendered" modes={[]} onSelect={() => {}} trailing={<PreviewFileActions {...file} />} />
-  )
+  return <PreviewModeSwitcher active="rendered" modes={[]} onSelect={() => {}} trailing={<PreviewFileActions {...file} />} />
 }
 
-function PreviewTrailingActions({
-  canEdit,
-  filePath,
-  isMarkdown,
-  mode,
-  onEdit,
-  sessionId,
-  text,
-  truncated
-}: {
+function PreviewTrailingActions({ canEdit, filePath, isMarkdown, mode, onEdit, sessionId, text, truncated }: {
   canEdit: boolean
   filePath: string
   isMarkdown: boolean
@@ -1043,13 +1021,7 @@ function PreviewTrailingActions({
   )
 }
 
-function FilePreviewWarning({
-  target,
-  state,
-  onSelectRendered,
-  showHistory,
-  showSource
-}: {
+function FilePreviewWarning({ target, state, onSelectRendered, showHistory, showSource }: {
   target: PreviewTarget
   state: LocalPreviewState
   onSelectRendered?: () => void
@@ -1100,13 +1072,7 @@ function PreviewNotice({ lossy, truncated }: Pick<LocalPreviewState, 'lossy' | '
 
 // Editing is only offered for whole, readable text within the save cap (8 MB) —
 // never images, binaries, files whose tail was truncated, or files that are not UTF-8.
-function canEditTextPreview(
-  isText: boolean,
-  isImage: boolean,
-  blockedByTarget: boolean | undefined,
-  state: LocalPreviewState,
-  writing: boolean
-) {
+function canEditTextPreview(isText: boolean, isImage: boolean, blockedByTarget: boolean | undefined, state: LocalPreviewState, writing: boolean) {
   return (
     !writing &&
     isText &&
@@ -1154,16 +1120,7 @@ async function loadOptionalFileDiff(filePath: string, sessionId?: string): Promi
   }
 }
 
-export function LocalFilePreview({
-  autoReloadKey = 0,
-  initialSource = false,
-  onClose,
-  onSelectRendered,
-  reloadKey,
-  sessionId,
-  tabId = '',
-  target
-}: {
+export function LocalFilePreview({ autoReloadKey = 0, initialSource = false, onClose, onSelectRendered, reloadKey, sessionId, tabId = '', target }: {
   autoReloadKey?: number
   initialSource?: boolean
   onClose?: () => void
@@ -1217,19 +1174,9 @@ export function LocalFilePreview({
   const isImage = target.previewKind === 'image'
   const isPdf = target.previewKind === 'pdf'
 
-  const { conflict, editorRef, forgetMerges, keepBoth, raiseConflict, savingRef, setConflict, trackMerges } =
-    useDiskConflict({
-      autoReloadKey,
-      baselineRef,
-      draftRef,
-      editingRef,
-      editorScopeRef,
-      filePath,
-      filePathRef,
-      readText: readTextPreview,
-      sessionId,
-      setSelfReload
-    })
+  const { conflict, editorRef, forgetMerges, keepBoth, raiseConflict, savingRef, setConflict, trackMerges } = useDiskConflict({
+    autoReloadKey, baselineRef, draftRef, editingRef, editorScopeRef, filePath, filePathRef, readText: readTextPreview, sessionId, setSelfReload
+  })
 
   useInPlaceRenameReset(
     filePath,
@@ -1402,10 +1349,7 @@ export function LocalFilePreview({
   const parkDraft = useCallback(() => {
     const { current: draft } = draftRef
     const { current: baseline } = baselineRef
-    setPreviewDraft(
-      tabId,
-      draft === baseline && !savingRef.current ? null : { baseline, draft, scope: editorScopeRef.current }
-    )
+    setPreviewDraft(tabId, draft === baseline && !savingRef.current ? null : { baseline, draft, scope: editorScopeRef.current })
   }, [savingRef, tabId])
 
   const handleEditorChange = useCallback(
@@ -1570,11 +1514,7 @@ export function LocalFilePreview({
     }
   }
 
-  const { queueSave, saveSettled } = useQueuedSave(
-    filePath,
-    { conflict: conflict !== null, editing, saveError, savingRef },
-    request => void saveEdit(request)
-  )
+  const { queueSave, saveSettled } = useQueuedSave(filePath, { conflict: conflict !== null, editing, saveError, savingRef }, request => void saveEdit(request))
 
   // Rendered before the loading/error branches so a background re-read (file
   // watcher, workspace tick) can't unmount the editor and drop the draft. Uses
@@ -1591,27 +1531,22 @@ export function LocalFilePreview({
           saved={savedEdit === editorKey}
           saving={saving}
         />
-        <DiskConflictNotice
-          conflict={conflict}
-          onDiscard={discardAndReload}
-          onKeepBoth={keepBoth}
-          onOverwrite={() => void saveEdit({ force: true, stayOpen: stayOpenRef.current })}
-        />
+        <DiskConflictNotice conflict={conflict} onDiscard={discardAndReload} onKeepBoth={keepBoth} onOverwrite={() => void saveEdit({ force: true, stayOpen: stayOpenRef.current })} />
         <SaveError reason={saveError} />
         <EditorPlaceBox place={placeRef}>
           <EditorSelectionToChat dirty={dirty} diskMatches={diskMatches} filePath={filePath} tabId={tabId}>
-            <CodeEditor
-              apiRef={editorRef}
-              filePath={filePath}
-              key={editorKey}
-              {...resumablePreviewEditor(tabId, draftRef.current)}
-              onCancel={leaveEdit.requestLeave}
-              onChange={trackMerges(value => handleEditorChange(leaveEdit.typedOn(value)))}
-              onSave={() => void saveEdit({ stayOpen: true })}
-              onSaveAndClose={() => void saveEdit({ stayOpen: false })}
-              startAt={editorStart(placeRef)}
-              wrap={wrapsLongLines(sourceLanguage)}
-            />
+          <CodeEditor
+            apiRef={editorRef}
+            filePath={filePath}
+            key={editorKey}
+            {...resumablePreviewEditor(tabId, draftRef.current)}
+            onCancel={leaveEdit.requestLeave}
+            onChange={trackMerges(value => handleEditorChange(leaveEdit.typedOn(value)))}
+            onSave={() => void saveEdit({ stayOpen: true })}
+            onSaveAndClose={() => void saveEdit({ stayOpen: false })}
+            startAt={editorStart(placeRef)}
+            wrap={wrapsLongLines(sourceLanguage)}
+          />
           </EditorSelectionToChat>
         </EditorPlaceBox>
         {leaveEdit.question}

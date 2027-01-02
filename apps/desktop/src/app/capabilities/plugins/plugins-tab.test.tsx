@@ -784,11 +784,8 @@ describe('PluginsTab catalog UX', () => {
     expect(fetchCatalog).toHaveBeenCalledTimes(2)
   })
 
-  it('hides an installed default and its feed card but offers it again after removal', async () => {
-    seedCatalog([
-      weatherEntry,
-      { ...weatherEntry, name: 'other-plugin', repo: 'https://github.com/example/other-plugin' }
-    ])
+  it('keeps an installed default out of discovery but shows its update until removal', async () => {
+    seedCatalog([weatherEntry, { ...weatherEntry, name: 'other-plugin', repo: 'https://github.com/example/other-plugin' }])
     $agentPlugins.set([
       {
         catalog_default: true,
@@ -798,6 +795,7 @@ describe('PluginsTab catalog UX', () => {
         name: 'local-weather',
         source: 'git',
         status: 'disabled',
+        update_available: true,
         version: '1.0.0'
       }
     ])
@@ -806,8 +804,18 @@ describe('PluginsTab catalog UX', () => {
     expect(screen.queryByText(weatherEntry.name)).toBeNull()
     expect(screen.queryByText('local-weather')).toBeNull()
 
+    const updates = EN_CATALOG.catalog.updatesAvailable(1)
+    fireEvent.click(screen.getByRole('button', { name: updates }))
+    expect(await screen.findByRole('heading', { name: weatherEntry.name })).toBeTruthy()
+    expect(screen.queryByText('other-plugin')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: updates }))
+    expect(await screen.findByRole('heading', { name: 'other-plugin' })).toBeTruthy()
+    expect(screen.queryByText(weatherEntry.name)).toBeNull()
+
     act(() => $agentPlugins.set([]))
     expect((await screen.findAllByRole('button', { name: weatherEntry.name })).length).toBeGreaterThan(0)
+    expect(screen.queryByRole('button', { name: updates })).toBeNull()
   })
 
   it('re-pins through plugins.manage update when the chip is clicked', async () => {
@@ -839,6 +847,48 @@ describe('PluginsTab catalog UX', () => {
         expect.any(Number)
       )
     )
+  })
+
+  it.each([
+    ['closes the dialog after a successful uninstall', 'success'],
+    ['keeps the dialog open when the user cancels', 'cancel'],
+    ['keeps the dialog open when the uninstall fails', 'failure']
+  ])('%s', async (_title, outcome) => {
+    $catalogCardView.set(true)
+    $agentPlugins.set(
+      ['clock', 'demo-weather'].map(name => ({
+        description: '',
+        key: name,
+        name,
+        source: 'git',
+        status: 'enabled' as const,
+        version: '1.0.0'
+      }))
+    )
+    requestGateway.mockImplementation(async (_method, params) =>
+      params?.action === 'remove' ? { ok: outcome === 'success' } : { plugins: $agentPlugins.get() }
+    )
+    renderPlugins({ profile: 'workbot' })
+    fireEvent.click(await screen.findByRole('button', { name: 'demo-weather' }))
+    const dialog = await screen.findByRole('dialog')
+    const uninstallLabel = 'Uninstall: demo-weather'
+    fireEvent.click(within(dialog).getByRole('button', { name: uninstallLabel }))
+    await waitFor(() => expect($confirmRequest.get()?.title).toContain('demo-weather'))
+    await act(async () => {
+      settleConfirm(outcome !== 'cancel')
+    })
+
+    if (outcome !== 'success') {
+      expect(within(screen.getByRole('dialog')).getByRole('button', { name: uninstallLabel })).toBeTruthy()
+      const hasError = $notifications.get().some(notification => notification.kind === 'error')
+      expect(hasError).toBe(outcome === 'failure')
+
+      return
+    }
+
+    expect($agentPlugins.get().map(row => row.name)).toEqual(['clock'])
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('button', { name: 'clock' })).toBeTruthy()
   })
 
   it('uninstalls through plugins.manage remove only after the confirm dialog is accepted', async () => {
@@ -992,14 +1042,10 @@ describe('PluginsTab catalog UX', () => {
       expect(screen.queryByText('Extend Hermes with plugins')).toBeNull()
     })
 
-    it("does not show the library's failure: it never asked for the library", async () => {
+    it('does not show the library\'s failure: it never asked for the library', async () => {
       queryClient.setQueryData(['public-catalog', 'plugins'], undefined)
       await queryClient
-        .fetchQuery({
-          queryKey: ['public-catalog', 'plugins'],
-          queryFn: () => Promise.reject(new Error('catalog down')),
-          retry: false
-        })
+        .fetchQuery({ queryKey: ['public-catalog', 'plugins'], queryFn: () => Promise.reject(new Error('catalog down')), retry: false })
         .catch(() => undefined)
       $agentPlugins.set([])
       requestGateway.mockImplementation(async () => ({ plugins: [] }))
@@ -1083,10 +1129,7 @@ describe('PluginsTab catalog UX', () => {
       $pluginDecisions.set({})
       publishPlugin(
         { id: 'kanban', kind: 'bundled', name: 'Kanban', status: 'disabled' },
-        {
-          activate: () => patchPlugin('kanban', { status: 'loaded' }),
-          deactivate: () => patchPlugin('kanban', { status: 'disabled' })
-        }
+        { activate: () => patchPlugin('kanban', { status: 'loaded' }), deactivate: () => patchPlugin('kanban', { status: 'disabled' }) }
       )
 
       try {
@@ -1112,10 +1155,7 @@ describe('PluginsTab catalog UX', () => {
       $pluginDecisions.set({ kanban: true })
       publishPlugin(
         { id: 'kanban', kind: 'bundled', name: 'Kanban', status: 'loaded' },
-        {
-          activate: () => patchPlugin('kanban', { status: 'loaded' }),
-          deactivate: () => patchPlugin('kanban', { status: 'disabled' })
-        }
+        { activate: () => patchPlugin('kanban', { status: 'loaded' }), deactivate: () => patchPlugin('kanban', { status: 'disabled' }) }
       )
 
       try {
@@ -1492,27 +1532,9 @@ describe('PluginsTab restart-required state (HADESK-215)', () => {
   }
 
   it.each([
-    {
-      label: 'Portal Agent Settings',
-      redesigned: true,
-      agentLayout: true,
-      installedOnly: true,
-      restartBtn: 'Restart Hermes'
-    },
-    {
-      label: 'Portal Capabilities cards',
-      redesigned: true,
-      agentLayout: false,
-      installedOnly: false,
-      restartBtn: 'Restart Hermes'
-    },
-    {
-      label: 'Classic List detail',
-      redesigned: false,
-      agentLayout: false,
-      installedOnly: false,
-      restartBtn: 'Restart gateway'
-    }
+    { label: 'Portal Agent Settings', redesigned: true, agentLayout: true, installedOnly: true, restartBtn: 'Restart Hermes' },
+    { label: 'Portal Capabilities cards', redesigned: true, agentLayout: false, installedOnly: false, restartBtn: 'Restart Hermes' },
+    { label: 'Classic List detail', redesigned: false, agentLayout: false, installedOnly: false, restartBtn: 'Restart gateway' }
   ])(
     'surfaces restart-required badge and banner in $label, clears on toggle-off, and stays scoped to its profile',
     async ({ redesigned, agentLayout, installedOnly, restartBtn }) => {
@@ -1621,7 +1643,10 @@ describe('PluginsTab restart-required state (HADESK-215)', () => {
   )
 
   it('stays normal active without a restart badge when restart_required is false or omitted', async () => {
-    for (const reply of [{ ok: true, restart_required: false, gateway_reloaded: true }, { ok: true }]) {
+    for (const reply of [
+      { ok: true, restart_required: false, gateway_reloaded: true },
+      { ok: true }
+    ]) {
       cleanup()
       $shellChoice.set(true)
       const pluginRow = {
@@ -1667,12 +1692,7 @@ describe('PluginsTab restart-required state (HADESK-215)', () => {
       if (params?.action === 'toggle') {
         currentStatus = params.enable ? 'enabled' : 'disabled'
 
-        return {
-          ok: true,
-          restart_required: true,
-          gateway_reloaded: false,
-          plugin: { ...pluginRow, status: currentStatus }
-        }
+        return { ok: true, restart_required: true, gateway_reloaded: false, plugin: { ...pluginRow, status: currentStatus } }
       }
 
       return { plugins: [{ ...pluginRow, status: currentStatus }] }

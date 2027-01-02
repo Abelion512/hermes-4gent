@@ -10,7 +10,14 @@ import { SidebarProvider } from '@/components/ui/sidebar'
 import { RootTooltipProvider } from '@/components/ui/tooltip'
 import { getSession, type SessionInfo } from '@/hermes'
 import { createClientSessionState } from '@/lib/chat-runtime'
-import { $portalAgentChatOrder, $portalPinnedByActivity, setAgentChatOrder } from '@/store/agent-sidebar-preferences'
+import {
+  $portalAgentChatOrder,
+  $portalPinnedByActivity,
+  $portalProjectChatExpansion,
+  agentSidebarKey,
+  setAgentChatOrder,
+  setProjectChatExpansion
+} from '@/store/agent-sidebar-preferences'
 import { $pinnedSessionIds, setSidebarOrdering } from '@/store/layout'
 import { patchPortalProjectSessionRow } from '@/store/portal-project-delta'
 import {
@@ -120,6 +127,7 @@ afterEach(() => {
   $activeSessionId.set(null)
   $selectedStoredSessionId.set(null)
   $portalAgentChatOrder.set({})
+  $portalProjectChatExpansion.set({})
   $portalAgentProjects.set({})
   $portalProjectExpanded.set({})
   $portalProjectSessions.set({})
@@ -226,6 +234,7 @@ it('holds a running paged chat in place, ordered with the main window by activit
   $sessions.set([loaded])
   mergeBackendPortalProjects(owner, [{ id: project, name: 'Work', primary_path: '/work' }])
   $portalProjectExpanded.set({ [project]: true })
+  setProjectChatExpansion(agentSidebarKey(owner), project, 10)
   load(chats)
   const { titles } = mount()
   expect(titles()).toEqual(['fourth', 'fifth', 'question'])
@@ -235,27 +244,26 @@ it('holds a running paged chat in place, ordered with the main window by activit
   expect(titles()).toEqual(['fifth', 'fourth', 'question'])
 })
 
-it.each([false, true])(
-  'lists a new project chat first when the project hears of it before recents (running: %s)',
-  busy => {
-    const project = 'p_work'
-    const older = $sessions.get().map(row => ({ ...row, project_id: project }))
-    const created = makeSessionInfo({
-      id: 'new',
-      title: 'new',
-      source: 'desktop',
-      profile: owner.profile,
-      project_id: project,
-      message_count: 1,
-      started_at: now,
-      last_active: now
-    })
-    $sessions.set(older)
-    $sessionStates.set({})
-    mergeBackendPortalProjects(owner, [{ id: project, name: 'Work', primary_path: '/work' }])
-    $portalProjectExpanded.set({ [project]: true })
-    setPortalProjectSessionsLoaded(owner, project, older, ids, ids.length)
-    const { titles } = mount()
+it.each([false, true])('lists a new project chat first when the project hears of it before recents (running: %s)', busy => {
+  const project = 'p_work'
+  const older = $sessions.get().map(row => ({ ...row, project_id: project }))
+  const created = makeSessionInfo({
+    id: 'new',
+    title: 'new',
+    source: 'desktop',
+    profile: owner.profile,
+    project_id: project,
+    message_count: 1,
+    started_at: now,
+    last_active: now
+  })
+  $sessions.set(older)
+  $sessionStates.set({})
+  mergeBackendPortalProjects(owner, [{ id: project, name: 'Work', primary_path: '/work' }])
+  $portalProjectExpanded.set({ [project]: true })
+  setProjectChatExpansion(agentSidebarKey(owner), project, 10)
+  setPortalProjectSessionsLoaded(owner, project, older, ids, ids.length)
+  const { titles } = mount()
 
     act(() => {
       patchPortalProjectSessionRow(owner, created)
@@ -276,6 +284,7 @@ it('keeps a project question in place when a tool delta brings a paged chat into
   $sessions.set([first])
   mergeBackendPortalProjects(owner, [{ id: project, name: 'Work', primary_path: '/work' }])
   $portalProjectExpanded.set({ [project]: true })
+  setProjectChatExpansion(agentSidebarKey(owner), project, 10)
   setPortalProjectSessionsLoaded(owner, project, [first, question, background], ['first', 'question', 'fifth'], 3)
   const { container, titles } = mount()
   expect(titles()).toEqual(['first', 'question', 'fifth'])
@@ -320,6 +329,7 @@ it('lists a running chat another chat started first, not between recents and the
   $sessionStates.set({})
   mergeBackendPortalProjects(owner, [{ id: project, name: 'Work', primary_path: '/work' }])
   $portalProjectExpanded.set({ [project]: true })
+  setProjectChatExpansion(agentSidebarKey(owner), project, 10)
   load(older)
   const { titles } = mount()
   expect(titles()).toEqual(ids)

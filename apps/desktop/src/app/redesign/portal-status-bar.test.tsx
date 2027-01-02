@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
+import { useStore } from '@nanostores/react'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { atom } from 'nanostores'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -338,11 +340,7 @@ describe('reordering the redesign’s status bar', () => {
   const chip = (id: string) => root.querySelector<HTMLElement>(`[data-status-item="${id}"]`)!
 
   const chipOrder = () =>
-    // The host readouts (system-vitals-*) wear the bar's chip slot but are not reorderable items,
-    // so a test that lists the bar's order sees the movable chips only.
-    [...root.querySelectorAll<HTMLElement>('[data-slot="portal-status-bar-chip"]')]
-      .map(chip => chip.dataset.statusItem)
-      .filter(id => !id?.startsWith('system-vitals-'))
+    [...root.querySelectorAll<HTMLElement>('[data-slot="portal-status-bar-chip"]')].map(chip => chip.dataset.statusItem)
 
   /** jsdom lays nothing out: give each chip a 60px cell in DOM order so dnd-kit can measure the row. */
   const layOutChipsInARow = () => {
@@ -355,16 +353,17 @@ describe('reordering the redesign’s status bar', () => {
 
       const index = [...(this.parentElement?.children ?? [])].indexOf(this)
       const left = index * 60
+      const width = this.childElementCount ? 50 : 0
 
-      return { bottom: 20, height: 20, left, right: left + 50, toJSON: () => ({}), top: 0, width: 50, x: left, y: 0 }
+      return { bottom: 20, height: 20, left, right: left + width, toJSON: () => ({}), top: 0, width, x: left, y: 0 }
     })
   }
 
-  const renderBar = (items: StatusbarItem[] = CHIPS) => {
+  const renderBar = (items: StatusbarItem[] = CHIPS, contributed: string[] = []) => {
     root = render(
       <MemoryRouter>
         <PortalStatusBar>
-          <PortalStatusBarItems contributed={new Set()} items={items} />
+          <PortalStatusBarItems contributed={new Set(contributed)} items={items} />
         </PortalStatusBar>
       </MemoryRouter>
     ).baseElement
@@ -401,6 +400,81 @@ describe('reordering the redesign’s status bar', () => {
       expect(chipOrder()).toEqual(['cache-hit-rate', 'workspace-cwd', 'approval-mode', 'version-client'])
     )
     expect($statusbarOrder.get().slice(0, 2)).toEqual(['cache-hit-rate', 'workspace-cwd'])
+  })
+
+  it('moves a chip with the keyboard past one that draws nothing', async () => {
+    layOutChipsInARow()
+    renderBar([CHIPS[0], { id: 'kanban:count', render: () => null }, ...CHIPS.slice(1)], ['kanban:count'])
+    $statusbarOrder.set(['workspace-cwd', 'kanban:count', 'cache-hit-rate', 'approval-mode'])
+    await settleMove()
+
+    const workspace = chip('workspace-cwd')
+
+    workspace.focus()
+
+    for (const [code, key] of [['Space', ' '], ['ArrowRight', 'ArrowRight'], ['Space', ' ']]) {
+      fireEvent.keyDown(workspace, { code, key })
+      await settleMove()
+    }
+
+    expect(chipOrder().filter(id => id !== 'kanban:count')).toEqual([
+      'cache-hit-rate',
+      'workspace-cwd',
+      'approval-mode',
+      'version-client'
+    ])
+  })
+
+  // A wide workspace chip, an idle count without a box of its own, and two small chips, 9px apart.
+  const layOutWideRow = (order: string[]) => {
+    const widths: Record<string, number> = { 'approval-mode': 50, 'cache-hit-rate': 40, 'workspace-cwd': 200 }
+    const boxes = new Map<string, { left: number; width: number }>()
+    let end = -9
+
+    for (const id of order) {
+      const width = widths[id] ?? 0
+      boxes.set(id, { left: width ? end + 9 : end, width })
+      end = width ? end + 9 + width : end
+    }
+
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const { left, width } = boxes.get(this.dataset.statusItem ?? '') ?? { left: 1000, width: 0 }
+
+      return { bottom: 20, height: 20, left, right: left + width, toJSON: () => ({}), top: 0, width, x: left, y: 0 }
+    })
+    renderBar([CHIPS[0], { id: 'kanban:count', render: () => null }, ...CHIPS.slice(1)], ['kanban:count'])
+    $statusbarOrder.set(order)
+  }
+
+  const pressKeys = async (target: HTMLElement, ...keys: string[]) => {
+    for (const code of keys) {
+      fireEvent.keyDown(target, { code, key: code === 'Space' ? ' ' : code })
+      await settleMove()
+    }
+  }
+
+  it.each([
+    ['ArrowRight', ['workspace-cwd', 'kanban:count', 'cache-hit-rate', 'approval-mode'], ['cache-hit-rate', 'workspace-cwd', 'approval-mode']],
+    ['ArrowLeft', ['cache-hit-rate', 'kanban:count', 'workspace-cwd', 'approval-mode'], ['workspace-cwd', 'cache-hit-rate', 'approval-mode']]
+  ])('moves a much wider chip past the empty one with %s', async (arrow, before, after) => {
+    layOutWideRow(before)
+    await settleMove()
+    const workspace = chip('workspace-cwd')
+    workspace.focus()
+    await pressKeys(workspace, 'Space', arrow, 'Space')
+    expect(chipOrder().filter(id => id !== 'kanban:count').slice(0, 3)).toEqual(after)
+  })
+
+  it('keeps the gaps even while a chip moves left past the empty one', async () => {
+    layOutWideRow(['cache-hit-rate', 'kanban:count', 'workspace-cwd', 'approval-mode'])
+    await settleMove()
+    const approval = chip('approval-mode')
+    approval.focus()
+    await pressKeys(approval, 'Space', 'ArrowLeft', 'ArrowLeft')
+    // Both make room for the 50px chip and one 9px gap.
+    expect(chip('cache-hit-rate').style.transform).toContain('59px')
+    expect(chip('workspace-cwd').style.transform).toContain('59px')
+    await pressKeys(approval, 'Escape')
   })
 
   it('keeps the update pills out of the sortable row', () => {
@@ -674,10 +748,19 @@ describe('reordering the redesign’s status bar', () => {
   })
 })
 
-describe('a plain wheel over the statusbar strip', () => {
-  beforeEach(() => {
+describe('a contributed chip that draws nothing', () => {
+  // jsdom runs the real cascade over the bar's real stylesheet, so this reads what the user gets.
+  let style: HTMLStyleElement
+
+  beforeAll(() => {
     stubResizeObserver()
-    stubMenuDomApis()
+  })
+
+  beforeEach(() => {
+    style = window.document.createElement('style')
+    style.textContent = readFileSync(resolve(process.cwd(), 'src/app/redesign/portal-status-bar.css'), 'utf8')
+    window.document.head.append(style)
+    window.document.documentElement.dataset.shell = 'portal'
     $shellChoice.set(true)
     setInterfaceMode('advanced')
     setPortalStatusBarOpen(true)
@@ -687,79 +770,52 @@ describe('a plain wheel over the statusbar strip', () => {
 
   afterEach(() => {
     cleanup()
-    vi.unstubAllGlobals()
+    style.remove()
+    delete window.document.documentElement.dataset.shell
     setInterfaceMode('simple')
     setPortalStatusBarOpen(true)
     $shellChoice.set(null)
   })
 
-  // jsdom has no layout, so the scroller gets the numbers the browser would report and clamps
-  // scrollLeft the way a real one does.
-  const stubLayout = (scroller: HTMLElement, width: number, viewport: number) => {
-    let left = 0
+  it('takes no slot on the bar until it has something to show', () => {
+    // The kanban count's shape: a render contribution that returns null while nothing runs.
+    const active = atom(0)
 
-    Object.defineProperty(scroller, 'scrollWidth', { configurable: true, get: () => width })
-    Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () => viewport })
-    Object.defineProperty(scroller, 'scrollLeft', {
-      configurable: true,
-      get: () => left,
-      set: (next: number) => {
-        left = Math.max(0, Math.min(next, width - viewport))
-      }
-    })
-  }
+    function Count() {
+      const n = useStore(active)
 
-  const mountStrip = () => {
-    // `baseElement`, not `container`: the bar renders into a portal outside the test's own
-    // container, so only the document body holds it.
+      return n ? <button type="button">{n} running</button> : null
+    }
+
     const { baseElement } = render(
       <MemoryRouter>
         <PortalStatusBar>
-          <PortalStatusBarItems contributed={new Set()} items={[item('workspace-cwd'), item('agents')]} />
+          <PortalStatusBarItems
+            contributed={new Set(['kanban:count', 'other:chip'])}
+            items={[
+              item('approval-mode', { toggleLabel: 'Approval mode' }),
+              { id: 'kanban:count', render: () => <Count /> },
+              { id: 'other:chip', render: () => <span>Other plugin</span> }
+            ]}
+          />
         </PortalStatusBar>
       </MemoryRouter>
     )
 
-    const strip = baseElement.querySelector('[data-slot="portal-status-bar-items"]') as HTMLElement
-    const scroller = strip.closest('[data-slot="portal-status-bar"]') as HTMLElement
+    const css = (id: string) =>
+      getComputedStyle(baseElement.querySelector<HTMLElement>(`[data-status-item="${id}"]`)!)
 
-    return { scroller, strip }
-  }
+    // Unseen, no keyboard stop, its gap given back; still laid out, since a drag measures every box.
+    expect(css('kanban:count').visibility).toBe('hidden')
+    expect(css('kanban:count').marginInlineStart).toContain('--portal-status-bar-gap')
+    expect(css('kanban:count').display).toBe('flex')
+    expect(css('approval-mode').visibility).toBe('visible')
+    expect(css('other:chip').visibility).toBe('visible')
 
-  const wheel = (target: HTMLElement, deltaY: number) => {
-    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY })
-    target.dispatchEvent(event)
+    act(() => active.set(2))
 
-    return event
-  }
-
-  it('turns the strip sideways on a plain vertical wheel, and keeps the page still while it moves', () => {
-    const { scroller, strip } = mountStrip()
-    stubLayout(scroller, 600, 300)
-
-    const event = wheel(strip, 120)
-
-    expect(scroller.scrollLeft).toBe(120)
-    expect(event.defaultPrevented).toBe(true)
-  })
-
-  it('leaves the page its wheel once the strip is at its end', () => {
-    const { scroller, strip } = mountStrip()
-    stubLayout(scroller, 600, 300)
-    scroller.scrollLeft = 300
-
-    const event = wheel(strip, 120)
-
-    expect(scroller.scrollLeft).toBe(300)
-    expect(event.defaultPrevented).toBe(false)
-  })
-
-  it('leaves the page its wheel when every chip already fits', () => {
-    const { scroller, strip } = mountStrip()
-    stubLayout(scroller, 300, 300)
-
-    const event = wheel(strip, 120)
-
-    expect(event.defaultPrevented).toBe(false)
+    expect(screen.getByRole('button', { name: '2 running' })).toBeTruthy()
+    expect(css('kanban:count').visibility).toBe('visible')
+    expect(css('kanban:count').marginInlineStart).not.toContain('--portal-status-bar-gap')
   })
 })

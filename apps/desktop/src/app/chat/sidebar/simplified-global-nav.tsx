@@ -47,6 +47,7 @@ import { recordIaAction } from '@/store/ia-metrics'
 import type { IaAction } from '@/store/ia-metrics-contract'
 import { $inboxAvailable, $inboxUnreadCount } from '@/store/inbox'
 import { $sidebarOpen, toggleSidebarOpen } from '@/store/layout'
+import { $mailAvailable, mailNavShown } from '@/store/mail'
 import { $selectedStoredSessionId } from '@/store/session'
 import { $focusedSessionIsTile, $focusedTreePaneId } from '@/store/session-focus'
 import { $userSessionOpenRevision } from '@/store/session-open-intent'
@@ -67,6 +68,7 @@ import {
   CRON_ROUTE,
   isOverlayView,
   isWorkspaceRevealInProgress,
+  MAIL_ROUTE,
   NEW_CHAT_ROUTE,
   PROFILES_ROUTE,
   sessionRoute,
@@ -883,6 +885,7 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
   const navPrefs = useContributions(SIDEBAR_NAV_PREFS_AREA)
   const inboxAvailable = useStore($inboxAvailable)
   const inboxUnreadCount = useStore($inboxUnreadCount)
+  const mailAvailable = useStore($mailAvailable)
   const routinesAlert = useRoutinesAlert()
   useIaNavigationMetrics(view)
   // (the session list, the profile switcher), so a nav preference never moves or hides them, just as
@@ -944,6 +947,16 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
       metric: 'ia.rail.artifacts',
       spot: undefined
     },
+    {
+      id: 'mail',
+      label: 'Mail',
+      icon: 'mail',
+      area: 'mail',
+      route: MAIL_ROUTE,
+      active: view === 'mail',
+      metric: 'ia.rail.capabilities',
+      spot: undefined
+    },
     // Figma's Routines glyph is a clock (16292:15264).
     {
       id: 'cron',
@@ -994,7 +1007,9 @@ export function SimplifiedGlobalNav({ onNavigate, footer }: SimplifiedGlobalNavP
           // A plugin page owns its route's subtree (`/board/settings` is still the board).
           active: !focusedSessionIsTile && (pathname === page.route || pathname.startsWith(`${page.route}/`))
         }))
-      ].filter(inboxNavShown(inboxAvailable)),
+      ]
+        .filter(inboxNavShown(inboxAvailable))
+        .filter(mailNavShown(mailAvailable)),
       navPrefs
     )
   ]

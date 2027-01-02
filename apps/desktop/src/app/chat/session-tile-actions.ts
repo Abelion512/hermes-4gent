@@ -53,13 +53,14 @@ import {
   applyBranchVisibility,
   applyReloadOptimistic,
   applyRewindOptimistic,
+  bindRewindTarget,
   deepCutConfirmRequest,
   durableRowIdsForRebind,
-  planConfirmedEdit,
+  type EditOutcome,
+  planBoundRestore,
   planConfirmedReload,
-  planRestore,
+  planEditAfterConfirm,
   rebindSurvivorRowIds,
-  revalidateEditPlan,
   type RewindInterrupt,
   runRewindSubmit,
   sealAcceptedCorrection,
@@ -392,75 +393,61 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
     [copy, listTileSession, scope.attachments.$attachments, submitPromptText, syncAttachmentsForSubmit]
   )
 
-  const cancelRun = useCallback(
-    async (intent?: 'advance') => {
-      const sessionId = runtimeIdRef.current
+  const cancelRun = useCallback(async (intent?: 'advance') => {
+    const sessionId = runtimeIdRef.current
 
-      // Frontend busy clears immediately; gateway wind-down can lag (#83855).
-      markSessionRecentlyInterrupted(sessionId)
-      flushStreamDeltas(sessionId)
+    // Frontend busy clears immediately; gateway wind-down can lag (#83855).
+    markSessionRecentlyInterrupted(sessionId)
+    flushStreamDeltas(sessionId)
 
-      // The main chat's Stop, exactly (stop-turn.ts): the turn ends, its background processes and
-      // subagents do not.
-      const attempt = beginStop(sessionId, update)
-      const storedSessionId = storedIdRef.current
+    // The main chat's Stop, exactly (stop-turn.ts): the turn ends, its background processes and
+    // subagents do not.
+    const attempt = beginStop(sessionId, update)
+    const storedSessionId = storedIdRef.current
 
-      try {
-        const { result: reply } = await withSessionNotFoundResume(
-          sessionId,
-          storedSessionId,
-          liveId =>
-            requestSessionGateway(
-              'session.interrupt',
-              stopInterruptParams(liveId, [storedSessionId, sessionId], intent)
-            ),
-          {
-            requestGateway: requestSessionGateway,
-            onRecovered: bindRecoveredRuntime
-          }
-        )
-
-        if (stopHoldNotStored(reply)) {
-          notify({ kind: 'warning', message: copy.stopHoldNotStored })
+    try {
+      const { result: reply } = await withSessionNotFoundResume(
+        sessionId,
+        storedSessionId,
+        liveId =>
+          requestSessionGateway('session.interrupt', stopInterruptParams(liveId, [storedSessionId, sessionId], intent)),
+        {
+          requestGateway: requestSessionGateway,
+          onRecovered: bindRecoveredRuntime
         }
+      )
 
-        // A new send while the Stop was pending owns the tile now: leave its panels.
-        if (finishStop(attempt, readState())) {
-          clearStoppedTurnPanels(sessionId)
-        }
-      } catch (err) {
-        const { before, stopped } = attempt
-        let retry = false
-
-        // The agent is still working: the tile reads running again, with a Retry for that same turn
-        // only. Not when the turn settled (or another Stop began) meanwhile: that state is newer.
-        if (finishStop(attempt, readState()) && before && stopped) {
-          const reverted = update(current => revertStoppedTurn(current, before, stopped))
-          retry = offerStopRetry(attempt, reverted)
-        }
-
-        const onRetry = () => {
-          // A tile rebound to another runtime since the refusal shows another chat's turn.
-          const current = runtimeIdRef.current === sessionId ? update(state => state) : undefined
-
-          if (claimStopRetry(attempt, current)) {
-            void cancelRunRef.current(intent)
-          }
-        }
-
-        notifyError(err, copy.stopFailed, retry ? { action: { label: copy.stopRetry, onClick: onRetry } } : {})
+      if (stopHoldNotStored(reply)) {
+        notify({ kind: 'warning', durationMs: 0, message: copy.stopHoldNotStored })
       }
-    },
-    [
-      bindRecoveredRuntime,
-      copy.stopFailed,
-      copy.stopHoldNotStored,
-      copy.stopRetry,
-      readState,
-      requestSessionGateway,
-      update
-    ]
-  )
+
+      // A new send while the Stop was pending owns the tile now: leave its panels.
+      if (finishStop(attempt, readState())) {
+        clearStoppedTurnPanels(sessionId)
+      }
+    } catch (err) {
+      const { before, stopped } = attempt
+      let retry = false
+
+      // The agent is still working: the tile reads running again, with a Retry for that same turn
+      // only. Not when the turn settled (or another Stop began) meanwhile: that state is newer.
+      if (finishStop(attempt, readState()) && before && stopped) {
+        const reverted = update(current => revertStoppedTurn(current, before, stopped))
+        retry = offerStopRetry(attempt, reverted)
+      }
+
+      const onRetry = () => {
+        // A tile rebound to another runtime since the refusal shows another chat's turn.
+        const current = runtimeIdRef.current === sessionId ? update(state => state) : undefined
+
+        if (claimStopRetry(attempt, current)) {
+          void cancelRunRef.current(intent)
+        }
+      }
+
+      notifyError(err, copy.stopFailed, retry ? { action: { label: copy.stopRetry, onClick: onRetry } } : {})
+    }
+  }, [bindRecoveredRuntime, copy.stopFailed, copy.stopHoldNotStored, copy.stopRetry, readState, requestSessionGateway, update])
 
   const cancelRunRef = useRef(cancelRun)
   cancelRunRef.current = cancelRun
@@ -607,6 +594,15 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
     [bindRecoveredRuntime, copy.promptFailed, requestSessionGateway]
   )
 
+  const rewindGateway = useCallback(
+    () => ({
+      requestGateway: requestSessionGateway,
+      sessionId: runtimeIdRef.current,
+      storedSessionId: storedIdRef.current
+    }),
+    [requestSessionGateway]
+  )
+
   // Rewind primitive (interrupt-first for live turns, busy-retry) — shared with
   // the primary chat so the two can't diverge.
   const submitRewind = useCallback(
@@ -616,7 +612,6 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
       interruptFirst: RewindInterrupt,
       truncateMessageId?: string,
       truncateRowId?: number,
-      sourceText?: string,
       rebindRowIds?: readonly number[],
       confirmDeepTruncate?: boolean,
       submissionId?: string,
@@ -634,7 +629,6 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
           onSessionRecovered: bindRecoveredRuntime
         },
         truncateRowId,
-        sourceText,
         rebindRowIds,
         confirmDeepTruncate,
         submissionId,
@@ -672,13 +666,19 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
       const confirmDeep = () => confirm(deepCutConfirmRequest(t.assistant.thread))
       // The user's answer to a 4033 covers only the transcript they answered for: any change asks again.
       const forceDeep = answeredFor !== undefined && answeredFor === state.messages
-      const planned = await planConfirmedReload(state.messages, parentId, forceDeep ? async () => true : confirmDeep)
-      const plan = planned && forceDeep ? { ...planned, confirmDeepTruncate: true } : planned
+      const planned = await planConfirmedReload(state.messages, parentId, confirmDeep, forceDeep)
+      const plan = planned && (await bindRewindTarget(rewindGateway(), state.messages, planned.userIndex, planned))
       const after = readState()
 
       // The confirm is a wait of user length: a turn that started or output that landed meanwhile
       // makes the plan (and the rollback snapshot) stale, so drop it rather than cut a live turn.
-      if (!plan || !after || after.busy || after.messages !== state.messages) {
+      if (!planned || !after || after.busy || after.messages !== state.messages) {
+        return
+      }
+
+      if (!plan) {
+        notify({ kind: 'warning', message: copy.rewindTargetUnknown })
+
         return
       }
 
@@ -697,7 +697,6 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
             'never',
             plan.truncateMessageId,
             plan.truncateRowId,
-            plan.sourceText,
             durableRowIdsForRebind(messages),
             plan.confirmDeepTruncate,
             plan.submissionId,
@@ -725,7 +724,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
         }
       }
     },
-    [applySurvivorRowIds, copy.regenerateFailed, readState, submitRewind, t, update]
+    [applySurvivorRowIds, copy.regenerateFailed, copy.rewindTargetUnknown, readState, rewindGateway, submitRewind, t, update]
   )
 
   const runReloadRef = useRef(runReload)
@@ -735,8 +734,17 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
   const restoreToMessage = useCallback(
     async (messageId: string, target?: { text?: string; userOrdinal?: number | null }) => {
       const sessionId = runtimeIdRef.current
-      const messages = readMessages()
-      const plan = planRestore(messages, messageId, target)
+      const planned = await planBoundRestore(rewindGateway(), readMessages, messageId, target)
+
+      if (runtimeIdRef.current !== sessionId) {
+        return
+      }
+
+      if (!planned) {
+        throw new Error(copy.rewindTargetUnknown)
+      }
+
+      const { messages, plan } = planned
 
       clearSessionTodos(sessionId)
       resetSessionBackground(sessionId)
@@ -757,7 +765,6 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
             interruptFirst,
             plan.truncateMessageId,
             plan.truncateRowId,
-            plan.sourceText,
             durableRowIdsForRebind(messages),
             true,
             plan.submissionId,
@@ -780,14 +787,14 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
               runtimeIdRef.current = refreshed
             }
 
-            const freshMessages = readMessages()
-
-            const retryPlan = planRestore(freshMessages, messageId, {
+            const retried = await planBoundRestore(rewindGateway(), readMessages, messageId, {
               text: target?.text ?? plan.sourceText,
               userOrdinal: target?.userOrdinal ?? plan.truncateOrdinal
             })
 
-            if (retryPlan.truncateMessageId || retryPlan.truncateRowId !== undefined) {
+            if (retried && (retried.plan.truncateMessageId || retried.plan.truncateRowId !== undefined)) {
+              const { messages: freshMessages, plan: retryPlan } = retried
+
               applySurvivorRowIds(
                 await submitRewind(
                   retryPlan.text,
@@ -795,7 +802,6 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
                   interruptFirst,
                   retryPlan.truncateMessageId,
                   retryPlan.truncateRowId,
-                  retryPlan.sourceText,
                   durableRowIdsForRebind(freshMessages),
                   true,
                   retryPlan.submissionId,
@@ -822,35 +828,37 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
         throw err
       }
     },
-    [applySurvivorRowIds, readMessages, readState, submitRewind, update]
+    [applySurvivorRowIds, copy.rewindTargetUnknown, readMessages, readState, rewindGateway, submitRewind, update]
   )
 
   const runEdit = useCallback(
-    async (edited: AppendMessage, answeredFor?: ChatMessage[]): Promise<void> => {
+    async (edited: AppendMessage, answeredFor?: ChatMessage[]): Promise<EditOutcome> => {
       const planning = readMessages()
       const runtimeAtPlan = runtimeIdRef.current
       const confirmDeep = () => confirm(deepCutConfirmRequest(t.assistant.thread))
-      const forceDeep = answeredFor !== undefined && answeredFor === planning
-      const planned = await planConfirmedEdit(planning, edited, forceDeep ? async () => true : confirmDeep)
-      const forced = planned && forceDeep ? { ...planned, confirmDeepTruncate: true } : planned
+      const planned = await planEditAfterConfirm({
+        answeredFor,
+        confirmDeep,
+        current: readMessages,
+        edited,
+        planning,
+        gateway: rewindGateway(),
+        stillOwned: () => runtimeIdRef.current === runtimeAtPlan
+      })
 
-      // A confirm is a wait of user length: an answer given after a runtime rebind is not for this one.
-      if (!forced || runtimeIdRef.current !== runtimeAtPlan) {
+      if (!planned) {
         return
       }
 
-      // Same re-aim as the primary edit: a stream may have grown the transcript during the confirm.
-      const messages = forced.confirmDeepTruncate ? readMessages() : planning
-      const plan = messages === planning ? forced : revalidateEditPlan(forced, planning, messages, edited)
+      if (typeof planned === 'string') {
+        // Nothing was sent or changed: the target moved, or its stored row could not be identified.
+        notify({ kind: 'warning', durationMs: 0, message: copy[planned] })
 
-      if (!plan) {
-        // The edited turn moved while the confirm was open: nothing was sent.
-        notify({ kind: 'warning', message: copy.editFailed })
-
-        return
+        return false
       }
 
-      const sessionId = runtimeIdRef.current
+      const { messages, plan } = planned
+      const sessionId = runtimeAtPlan
 
       clearSessionTodos(sessionId)
       resetSessionBackground(sessionId)
@@ -871,7 +879,6 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
             interruptFirst,
             plan.truncateMessageId,
             plan.truncateRowId,
-            plan.sourceText,
             durableRowIdsForRebind(messages),
             plan.confirmDeepTruncate,
             plan.submissionId,
@@ -889,15 +896,15 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
         }))
 
         if (!isDeepTruncateRefusal(err) || plan.confirmDeepTruncate) {
-          notifyError(err, copy.editFailed)
+          notifyError(err, copy.editFailed, { durationMs: 0 })
         } else if ((await confirmDeep()) && runtimeIdRef.current === sessionId) {
           // Re-run from the top: the session is re-read and re-validated after this wait. The answer
           // belongs to this runtime: a rebind during the dialog drops it.
-          await runEditRef.current(edited, planning)
+          return await runEditRef.current(edited, planning)
         }
       }
     },
-    [applySurvivorRowIds, copy.editFailed, readMessages, readState, submitRewind, t, update]
+    [applySurvivorRowIds, copy, readMessages, readState, rewindGateway, submitRewind, t, update]
   )
 
   const runEditRef = useRef(runEdit)

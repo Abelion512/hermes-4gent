@@ -5,7 +5,12 @@ import { useNavigate } from 'react-router'
 
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
 import { SearchField } from '@/components/ui/search-field'
 import { Sheet, SheetCloseButton, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
@@ -15,7 +20,6 @@ import { useI18n } from '@/i18n'
 import { MoreHorizontal, Trash2 } from '@/lib/icons'
 import { queryClient as sharedQueryClient } from '@/lib/query-client'
 import { useRootAttribute } from '@/lib/root-attribute'
-import { invalidateSlashCompletions } from '@/lib/slash-completion-cache'
 import {
   $agentPlugins,
   $agentPluginsOwnerKey,
@@ -26,7 +30,7 @@ import {
   loadAgentPlugins,
   toggleAgentPlugin
 } from '@/store/agent-plugins'
-import { notify } from '@/store/notifications'
+import { notify, notifyError } from '@/store/notifications'
 import { profileLabel } from '@/store/profile'
 import type { SkillInfo, ToolsetInfo } from '@/types/hermes'
 
@@ -62,6 +66,7 @@ import { SheetError } from './overview-sheets'
 import { AgentToolKeys } from './settings-editor'
 import { useAgentSettingsLayoutCopy } from './settings-layout-copy'
 import { agentCapabilityHref, agentSettingsFullHref } from './settings-routes'
+import { isLatestChoice, saveSwitches } from './switch-writes'
 import { useConfigFieldSave } from './use-config-field-save'
 
 interface CollectionPageProps {
@@ -161,6 +166,8 @@ export function SwitchCollection({
   const [bulkBusy, setBulkBusy] = useState(false)
   const appItems = appWide?.items ?? []
   const long = items.length + appItems.length > 8
+  // One switch column down the page: rows without the ⋯ menu keep its place once any row has it.
+  const menuColumn = (onRemove && items.some(item => item.removable)) || (appWide?.onRemove && appItems.some(item => item.removable))
   const needle = search.trim().toLocaleLowerCase()
   const matches = (item: CollectionItem) =>
     `${item.name}\n${item.description ?? ''}`.toLocaleLowerCase().includes(needle)
@@ -277,6 +284,9 @@ export function SwitchCollection({
             disabled={pending.has(item.id) || bulkBusy}
             onCheckedChange={checked => void flip(item, checked, toggle)}
           />
+          {menuColumn && !(remove && item.removable) && (
+            <span aria-hidden className="size-6 shrink-0" data-slot="row-menu-space" />
+          )}
           {remove && item.removable && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -414,15 +424,13 @@ export function bulkDelta(items: readonly CollectionItem[], enabled: boolean): C
   return items.filter(item => !item.needsSetup && item.enabled !== enabled)
 }
 
-/** Optimistic enable state in the shared cache, undone on a failed write. */
-function setEnabledInCache<T extends { name: string; enabled: boolean; revoked?: string }>(
-  key: readonly unknown[],
-  names: Set<string>,
-  value: boolean
-) {
-  sharedQueryClient.setQueryData<T[]>(key, rows =>
-    rows?.map(row => (names.has(row.name) && !row.revoked ? { ...row, enabled: value } : row))
-  )
+/** Runs a bulk flip's Undo. A failed one is reported with a retry, never swallowed while the list snaps back. */
+function undoBulkFlip(revert: () => Promise<void>, copy: { retry: string; undoFailed: string }): void {
+  revert().catch(error => {
+    notifyError(error, copy.undoFailed, {
+      action: { label: copy.retry, onClick: () => undoBulkFlip(revert, copy) }
+    })
+  })
 }
 
 function SkillsCollection({ owner }: { owner: AgentRouteOwner }) {
@@ -432,27 +440,8 @@ function SkillsCollection({ owner }: { owner: AgentRouteOwner }) {
   const key = skillsQueryKey(owner)
   const [busy, setBusy] = useState(false)
 
-  async function setMany(targets: SkillInfo[], enabled: boolean) {
-    const names = new Set(targets.map(skill => skill.name))
-    await sharedQueryClient.cancelQueries({ queryKey: key, exact: true })
-    setEnabledInCache<SkillInfo>(key, names, enabled)
-    let succeeded = 0
-
-    try {
-      for (const [index, skill] of targets.entries()) {
-        await setSkillEnabled(skill.name, enabled, owner)
-        succeeded = index + 1
-      }
-    } catch (error) {
-      // Only the item that failed and the ones never attempted go back; the server already has
-      // the succeeded prefix, and Undo must not claim it did not.
-      setEnabledInCache<SkillInfo>(key, new Set(targets.slice(succeeded).map(skill => skill.name)), !enabled)
-      throw error
-    } finally {
-      invalidateSlashCompletions()
-      void sharedQueryClient.invalidateQueries({ queryKey: key, exact: true })
-    }
-  }
+  const setMany = (targets: SkillInfo[], enabled: boolean, choice?: object) =>
+    saveSwitches(key, targets, enabled, name => setSkillEnabled(name, enabled, owner), choice)
 
   const items: CollectionItem[] = (skills.data ?? []).map(skill => ({
     description: skill.description || undefined,
@@ -490,14 +479,19 @@ function SkillsCollection({ owner }: { owner: AgentRouteOwner }) {
         setBusy(true)
 
         try {
-          await setMany(changed, enabled)
+          const choice = {}
+          await setMany(changed, enabled, choice)
           notify({
             action: {
               label: copy.undo,
               onClick: () =>
-                void setMany(
-                  changed.filter(skill => skills.data?.some(row => row.name === skill.name)),
-                  !enabled
+                undoBulkFlip(
+                  () =>
+                    setMany(
+                      changed.filter(skill => isLatestChoice(key, skill.name, choice)),
+                      !enabled
+                    ),
+                  copy
                 )
             },
             kind: 'success',
@@ -529,25 +523,8 @@ export function ActionsCollection({ owner }: { owner: AgentRouteOwner }) {
   const setup = setupName ? (tools.data?.find(row => row.name === setupName) ?? null) : null
   useRootAttribute('data-agent-sheet', setupName !== null)
 
-  async function setMany(targets: ToolsetInfo[], enabled: boolean) {
-    const names = new Set(targets.map(toolset => toolset.name))
-    await sharedQueryClient.cancelQueries({ queryKey: key, exact: true })
-    setEnabledInCache<ToolsetInfo>(key, names, enabled)
-    let succeeded = 0
-
-    try {
-      for (const [index, toolset] of targets.entries()) {
-        await setToolsetEnabled(toolset.name, enabled, owner)
-        succeeded = index + 1
-      }
-    } catch (error) {
-      setEnabledInCache<ToolsetInfo>(key, new Set(targets.slice(succeeded).map(toolset => toolset.name)), !enabled)
-      throw error
-    } finally {
-      invalidateSlashCompletions()
-      void sharedQueryClient.invalidateQueries({ queryKey: key, exact: true })
-    }
-  }
+  const setMany = (targets: ToolsetInfo[], enabled: boolean, choice?: object) =>
+    saveSwitches(key, targets, enabled, name => setToolsetEnabled(name, enabled, owner), choice)
 
   const items: CollectionItem[] = (tools.data ?? []).map(toolset => ({
     description: toolset.description || undefined,
@@ -580,7 +557,9 @@ export function ActionsCollection({ owner }: { owner: AgentRouteOwner }) {
             return
           }
 
-          const changed = (tools.data ?? []).filter(toolset => toolset.configured && toolset.enabled !== enabled)
+          const changed = (tools.data ?? []).filter(
+            toolset => toolset.configured && toolset.enabled !== enabled
+          )
 
           if (!changed.length) {
             return
@@ -589,16 +568,20 @@ export function ActionsCollection({ owner }: { owner: AgentRouteOwner }) {
           setBusy(true)
 
           try {
-            await setMany(changed, enabled)
+            const choice = {}
+            await setMany(changed, enabled, choice)
             notify({
               action: {
                 label: copy.undo,
-                onClick: () => {
-                  void setMany(
-                    changed.filter(toolset => tools.data?.some(row => row.name === toolset.name)),
-                    !enabled
-                  ).catch(() => {})
-                }
+                onClick: () =>
+                  undoBulkFlip(
+                    () =>
+                      setMany(
+                        changed.filter(toolset => isLatestChoice(key, toolset.name, choice)),
+                        !enabled
+                      ),
+                    copy
+                  )
               },
               kind: 'success',
               message: copy.bulkDone(changed.length, enabled),
@@ -611,11 +594,7 @@ export function ActionsCollection({ owner }: { owner: AgentRouteOwner }) {
         searchPlaceholder={copy.searchPlaceholder(items.length, copy.actions.toLocaleLowerCase())}
       />
       {/* The context engine is a choice, not an action switch: point to where it is picked. */}
-      <button
-        className="agent-sheet-more"
-        onClick={() => navigate(agentSettingsFullHref(owner, 'memory'))}
-        type="button"
-      >
+      <button className="agent-sheet-more" onClick={() => navigate(agentSettingsFullHref(owner, 'memory'))} type="button">
         {copy.contextEngineLink}
         <Codicon aria-hidden name="chevron-right" />
       </button>
@@ -631,12 +610,7 @@ export function ActionsCollection({ owner }: { owner: AgentRouteOwner }) {
         <Sheet onOpenChange={open => !open && setSetupName(null)} open>
           <SheetContent className="agent-sheet" data-page-surface="" showCloseButton={false}>
             <div className="agent-sheet-toprow">
-              <SheetCloseButton
-                aria-label={t.common.close}
-                asDialogClose
-                className="agent-sheet-close"
-                srLabel={t.common.close}
-              />
+              <SheetCloseButton aria-label={t.common.close} asDialogClose className="agent-sheet-close" srLabel={t.common.close} />
             </div>
             <header className="agent-sheet-header">
               <SheetTitle className="agent-sheet-title">{toolsetDisplayLabel(setup)}</SheetTitle>
@@ -764,7 +738,13 @@ export function PluginsCollection({ owner }: { owner: AgentRouteOwner }) {
     // A unified package's desktop half goes with its agent half; its folder grants follow.
     const desktop = desktopHalfOf(row)
 
-    return runAgentPluginUninstall(request, row, desktop, { owner, scope: owner.profile, scopeLabel: agentLabel }, p)
+    return runAgentPluginUninstall(
+      request,
+      row,
+      desktop,
+      { owner, scope: owner.profile, scopeLabel: agentLabel },
+      p
+    )
   }
 
   function removeDesktop(item: CollectionItem) {
@@ -809,11 +789,7 @@ export function PluginsCollection({ owner }: { owner: AgentRouteOwner }) {
           notify({
             action: {
               label: copy.undo,
-              onClick: () =>
-                void setMany(
-                  changed.filter(item => items.some(row => row.id === item.id)),
-                  !enabled
-                )
+              onClick: () => void setMany(changed.filter(item => items.some(row => row.id === item.id)), !enabled)
             },
             kind: 'success',
             message: copy.bulkDone(changed.length, enabled),
@@ -895,11 +871,7 @@ export function MemoryCollection({ owner }: { owner: AgentRouteOwner }) {
           ))}
         </PageCard>
       </PageSection>
-      <button
-        className="agent-sheet-more"
-        onClick={() => navigate(agentSettingsFullHref(owner, 'memory'))}
-        type="button"
-      >
+      <button className="agent-sheet-more" onClick={() => navigate(agentSettingsFullHref(owner, 'memory'))} type="button">
         {copy.moreSettings}
         <Codicon aria-hidden name="chevron-right" />
       </button>

@@ -1,3 +1,4 @@
+// health: allow FILE_LINES -- the extra ten lines over main are the upstream rewrite meeting the fork's own sends, not fat of ours: a clean three-way merge (upstream as ours, the merge base as base, main as theirs) yields 2058 lines, this file has 2050, and main carried 2040. Every function here also exists upstream, so there is no fork-only helper to inline. Trimming it would mean cutting upstream's code inside a sync PR.
 import { gatewayFailureKind, JsonRpcGatewayError, type PromptSubmitResult, randomUuid } from '@hermes/shared'
 import { type MutableRefObject, useCallback } from 'react'
 
@@ -41,11 +42,13 @@ import {
   notifyError
 } from '@/store/notifications'
 import { consumePendingCredentialWarning, requestDesktopOnboarding } from '@/store/onboarding'
-import { trackPendingSubmission } from '@/store/pending-submissions'
+import { toSentAttachments, trackPendingSubmission } from '@/store/pending-submissions'
 import { draftProjectSettled } from '@/store/portal-project-draft'
 import { flushPresenceForSubmit } from '@/store/presence'
+import { queuedChatOffline } from '@/store/queued-chat-route'
 import { isStoredTranscriptReadOnly } from '@/store/read-only-transcript'
 import { replyToWire } from '@/store/reply-target'
+import { noteSentSubmission } from '@/store/sent-submissions'
 import {
   $activeSessionId,
   $sessions,
@@ -57,7 +60,6 @@ import {
   setTurnStartedAt,
   touchSessionActivity
 } from '@/store/session'
-import { isSessionNotFoundError } from '@/store/session-gone-latch'
 import { recordSessionSubmitScope } from '@/store/session-live-source'
 import { ambientGatewayOwnsEverySession, sessionOwnerIsKnown } from '@/store/session-owner-resolution'
 import {
@@ -76,6 +78,7 @@ import { routeTargetFromToken, sessionContextDrift } from '../session-context-dr
 import type { CreateBackendSessionForSend } from '../use-session-actions/create-overrides'
 import { resolveSessionOwner, resolveSessionProfile } from '../use-session-actions/utils'
 
+import { withFailedSendCard } from './failed-send-card'
 import {
   adoptPreparedSubmission,
   journalPreparedSubmission,
@@ -95,14 +98,14 @@ import {
   acquireSubmitInFlight,
   agentOnlyTextParam,
   type GatewayRequest,
-  inlineErrorMessage,
   isAdmittedSubmissionConflict,
+  isDefiniteSendRefusal,
   isForwardedReceipt,
   isNoTurnReceipt,
   isProviderSetupError,
   isSessionBusyError,
   isTargetSessionBusy,
-  ownershipErrorSurface,
+  MachineAwayError,
   refusalDroppedImages,
   releaseSubmitInFlight,
   reportUncertainDelivery,
@@ -243,33 +246,6 @@ function answerRefusedSend(options: SubmitTextOptions | undefined, answer: { rol
   }
 }
 
-/** A refused send answered in the thread: the error card after the user's bubble, the turn idle. */
-function withFailedSendCard(state: ClientSessionState, err: unknown, fallback: string): ClientSessionState {
-  const occurredAt = Date.now() / 1000
-
-  const card: ChatMessage = {
-    id: `assistant-error-${Date.now()}`,
-    role: 'assistant',
-    parts: [],
-    error: inlineErrorMessage(err, fallback) || fallback,
-    ...ownershipErrorSurface(err),
-    branchGroupId: state.pendingBranchGroup ?? undefined,
-    completedAt: occurredAt,
-    timestamp: occurredAt
-  }
-
-  return {
-    ...state,
-    messages: [...state.messages, card],
-    busy: false,
-    awaitingResponse: false,
-    pendingBranchGroup: null,
-    sawAssistantPayload: true,
-    // The failed submit's clock seed dies with the turn it never got.
-    turnStartedAt: null
-  }
-}
-
 function handleSubmitCatch(params: {
   acceptedByServer: boolean
   attachments: Parameters<typeof unstageRefusedImages>[3]
@@ -301,6 +277,15 @@ function handleSubmitCatch(params: {
 
   // A queued drain that raced a not-yet-settled turn gets a transient "session busy" (4009).
   if (params.options?.fromQueue && isSessionBusyError(params.err)) {
+    params.options.onNotTaken?.()
+
+    return false
+  }
+
+  if (params.err instanceof MachineAwayError) {
+    params.dropOptimistic(params.failedSessionId)
+    params.options?.onNotTaken?.()
+
     return false
   }
 
@@ -330,7 +315,7 @@ function handleSubmitCatch(params: {
   })
 
   if (params.targetIsCurrentView() && isProviderSetupError(params.err)) {
-    requestDesktopOnboarding(params.copy.providerCredentialRequired)
+    requestDesktopOnboarding(params.copy.providerCredentialRequired, owner)
 
     return false
   }
@@ -384,16 +369,16 @@ function runtimeProvenForTarget(
 const clearOwnClock = (enteredAt: number) => (current: null | number) => (current === enteredAt ? null : current)
 
 // Keep the owner's socket through staging until prompt.submit takes its turn
-// lease. Eager uploads and polls outside a send cannot wake the machine.
+// lease. Eager uploads and polls outside a send, and the queue's own sends, cannot wake the machine.
 const captureAmbientDestination = (
   sessionId: null | string | undefined,
   request: GatewayRequest,
   restoredOwner?: { owner: SessionOwnerScope }
 ) => captureSubmissionDestination(sessionId, request, restoredOwner, { ambient: true })
 
-function retainForStaging(owner: SessionOwnerScope) {
+function retainForStaging(owner: SessionOwnerScope, userTurn: boolean) {
   return isSessionOwnerRoute(owner)
-    ? retainGatewayForAgent(owner.connectionId, owner.profile, { userTurn: true })
+    ? retainGatewayForAgent(owner.connectionId, owner.profile, { userTurn })
     : undefined
 }
 
@@ -495,6 +480,13 @@ function attachmentsAlreadyStaged(
   }
 
   return attachments.length ? null : { sessionId, attachments }
+}
+
+/** Journal a send this window is about to submit, and note it as this window's own: only the window
+ *  that typed a reply follows it into the chat it continues in (message-stream.ts). */
+function journalOwnSend(session: string, pending: { id: string; text: string; displayText?: string }) {
+  trackPendingSubmission(session, pending)
+  noteSentSubmission(pending.id)
 }
 
 // Only an explicit retry (the caller names the uncertain send's identity) reuses a retained entry; a
@@ -656,14 +648,14 @@ function submissionRoute(
  *  the session's runtime info, deferred instead of popping onboarding on the mere profile switch). The
  *  user is now actually trying to chat: THIS is the moment to open onboarding, before a send the gateway
  *  said will fail. The draft stays in the composer; once a provider is configured they just hit Enter. */
-function opensDeferredOnboarding(options: SubmitTextOptions | undefined): boolean {
+function opensDeferredOnboarding(options: SubmitTextOptions | undefined, activeSessionId: null | string): boolean {
   const deferredCredentialWarning = options?.fromQueue ? null : consumePendingCredentialWarning()
 
   if (!deferredCredentialWarning) {
     return false
   }
 
-  requestDesktopOnboarding(deferredCredentialWarning)
+  requestDesktopOnboarding(deferredCredentialWarning, knownOwnerForSession(options?.sessionId ?? activeSessionId))
 
   return true
 }
@@ -795,7 +787,22 @@ async function handleSubmitError(
   }
 
   // The entry an explicit retry adopts must exist before the composer gets its text back.
-  await journaled.catch(err => console.warn('[prepared-submission-write]', err))
+  const retryKey = await journaled.catch(err => console.warn('[prepared-submission-write]', err))
+
+  // The queue row keeps the message and says why it waits; the user's own Send is then a new send.
+  if (legacyAttempted && send.options?.onResendUnsafe) {
+    send.options.onResendUnsafe()
+
+    if (retryKey) {
+      await removePreparedSubmission(retryKey, id).catch(err => console.warn('[prepared-submission-retire]', err))
+    }
+
+    send.dropOptimistic(send.sessionId)
+    send.releaseBusy()
+    notify({ kind: 'warning', durationMs: 0, message: translateNow('promptNotices.legacySendUnconfirmed') })
+
+    return false
+  }
 
   if (!disconnected) {
     throw error
@@ -818,7 +825,7 @@ async function handleSubmitError(
   }
 
   if (send.queueAdmission || send.targetIsCurrentView()) {
-    notify({ kind: 'warning', message })
+    notify({ kind: 'warning', durationMs: 0, message })
   }
 
   return false
@@ -843,6 +850,11 @@ function createPromptSender(
     if (!presenceFlushed && !options?.fromQueue && options?.displayKind !== 'hidden') {
       presenceFlushed = true
       flushPresenceForSubmit()
+    }
+
+    // The turn's lease below dials as the user's own open.
+    if (options?.automatic && queuedChatOffline(options.storedSessionId)) {
+      throw new MachineAwayError('The queued message was not sent: its machine is away.')
     }
 
     return requestGateway<SubmitReceipt>('prompt.submit', sent, PROMPT_SUBMIT_REQUEST_TIMEOUT_MS).catch(error => {
@@ -932,7 +944,7 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
 
       silenceSpokenReply()
 
-      if (opensDeferredOnboarding(options)) {
+      if (opensDeferredOnboarding(options, activeSessionIdRef.current)) {
         return false
       }
 
@@ -1078,11 +1090,11 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
         retained = adopted?.entry
         retainedKey = adopted?.key
 
-        // A legacy send has no deduplication identity. After an ambiguous ACK
-        // even an upgraded server cannot safely admit it under the saved ID, so
-        // the retry is refused once, visibly, and the entry is retired: sending
-        // the words again afterwards is the user's informed new turn.
+        // A legacy send has no deduplication identity. After an ambiguous ACK even an upgraded server cannot
+        // safely admit it under the saved ID, so the retry is refused once, visibly, and the entry is retired:
+        // sending the words again afterwards is the user's informed new turn.
         if (retained?.legacyAttempted && retainedKey) {
+          options?.onResendUnsafe?.()
           await removePreparedSubmission(retainedKey, retained.id).catch(error =>
             console.warn('[prepared-submission-retire]', error)
           )
@@ -1648,7 +1660,7 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
 
         if (!attachResult) {
           settleCreatedView('publish') // Uploads wait; a held new-chat view goes up first.
-          releaseStaging = await retainForStaging(destination.owner)
+          releaseStaging = await retainForStaging(destination.owner, !options?.automatic)
           attachResult = await syncAttachmentsForSubmit(sessionId, attachments, {
             updateComposerAttachments: usingComposerAttachments,
             storedSessionId: targetStoredSessionId,
@@ -1678,10 +1690,10 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
         // No pre-send stale-transcript guard (removed on main, fcfc5c66ede):
         // windows on one backend share the live session and turns are
         // serialized, so a send from a window behind its chat cannot fork it.
-        const pending = { id: submissionId, text, displayText: options?.displayText }
+        const pending = { id: submissionId, text, displayText: options?.displayText, sentAttachments: toSentAttachments(syncedAttachments) }
         const journalSession = targetStoredSessionId ?? liveSessionId
 
-        trackPendingSubmission(journalSession, pending)
+        journalOwnSend(journalSession, pending)
 
         const imageAttachments = syncedAttachments
           .filter(
@@ -1796,10 +1808,9 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
                       submitWithReplyToFallback(sent, sendPrompt)
                     )
                   } catch (legacyError) {
-                    // "session not found" is refused before admission: nothing ran under this identityless
-                    // send, so the stale-runtime recovery below may offer it again on the recovered runtime
-                    // (a queued message drained right after its backend restarted).
-                    if (isSessionNotFoundError(legacyError)) {
+                    // A refusal is an answer: nothing ran under this identityless send, so the busy retry and the
+                    // stale-runtime recovery around it may offer it again (a queued message, backend restarted).
+                    if (isDefiniteSendRefusal(legacyError)) {
                       prepared.legacyAttempted = false
                       await writePreparedSubmission(await journaled, prepared)
                     }

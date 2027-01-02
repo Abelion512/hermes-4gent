@@ -30,6 +30,7 @@ import { comboTokens } from '@/lib/keybinds/combo'
 import { sessionMatchesSearch } from '@/lib/session-search'
 import { normalizeSessionSource, sessionSourceLabel } from '@/lib/session-source'
 import { cn } from '@/lib/utils'
+import type { AgentSidebarOwner } from '@/store/agent-sidebar-preferences'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
 import { $activeConnectionId } from '@/store/connections'
 import { $cronJobs } from '@/store/cron'
@@ -68,8 +69,6 @@ import {
   setSidebarPinsOpen,
   setSidebarProjectOrderIds,
   setSidebarRecentsOpen,
-  setSidebarSessionOrderIds,
-  setSidebarSessionOrderManual,
   setSidebarWorkspaceOrderIds,
   setSidebarWorkspaceParentOrderIds,
   SIDEBAR_SESSIONS_PAGE_SIZE,
@@ -130,7 +129,7 @@ import {
 import { $sessionDotStateById, sessionStatusBucket } from '@/store/session-dot-state'
 import { $focusedSessionIsTile, $focusedStoredSessionId } from '@/store/session-focus'
 import { distinctChatCount } from '@/store/session-messaging-pages'
-import { $unconfirmedPinWrites, unpinSessionDurable } from '@/store/session-pin-sync'
+import { unpinSessionDurable } from '@/store/session-pin-sync'
 import { $removedSessionIds } from '@/store/session-removal'
 import { $workingSessionIds } from '@/store/session-states'
 import { ackAllSessionsRead } from '@/store/session-unread'
@@ -150,7 +149,7 @@ import { SidebarFilterMenu } from './filter-menu'
 import { buildGatewaySessionGroups, scopeGatewaySessionGroups, useGatewaySessionGroups } from './gateway-group-model'
 import { SidebarLoadMoreRow } from './load-more-row'
 import { navItemActive, NavItemTrailing, useSidebarNavItems } from './nav-items'
-import { orderByIds, reconcileOrderIds, resolveManualSessionOrderIds, sameIds } from './order'
+import { orderByIds, reconcileOrderIds, sameIds } from './order'
 import { filterSessionsByProfileScope } from './profile-scope'
 import { ProfileRail } from './profile-switcher'
 import { ProjectDialog } from './project-dialog'
@@ -174,7 +173,7 @@ import {
   useGatewayProjectTree,
   useRepoWorktreeMap
 } from './projects'
-import type { NewSessionOwner } from './projects/gateway-project-rows'
+import { type NewSessionOwner, takenOffTree } from './projects/gateway-project-rows'
 import { WorktreeDialog } from './projects/worktree-dialog'
 import { searchResultToSession } from './search-result-to-session'
 import {
@@ -185,10 +184,12 @@ import {
   SidebarSessionSkeletons,
   SidebarStorageCorruptNotice
 } from './section-states'
-import { buildSessionByAnyId, resolvePinnedSessions } from './session-index'
+import { buildSessionByAnyId } from './session-index'
 import { SidebarSessionsSection, VIRTUALIZE_THRESHOLD } from './sessions-section'
 import { CONTEXT_SPLIT_KIT, SplitSubmenu } from './split-submenu'
 import { useEnteredProjectSessions } from './use-entered-project-sessions'
+import { useResolvedPins } from './use-resolved-pins'
+import { useSavedSessionOrder } from './use-saved-session-order'
 import { useServerSessionSearch } from './use-server-session-search'
 import { mergeWithProjectShelf, useClassicMessagingFilter } from './use-sidebar-messaging'
 
@@ -301,7 +302,7 @@ export function mergeSearchResults(
 interface ChatSidebarProps extends React.ComponentProps<typeof Sidebar> {
   currentView: AppView
   onNavigate: (item: SidebarNavItem) => void
-  onLoadMoreSessions: () => Promise<void> | void
+  onLoadMoreSessions: (agent?: AgentSidebarOwner) => Promise<void> | void
   onRetrySessions: () => Promise<void> | void
   onLoadMoreMessaging?: (platform: string) => Promise<void> | void
   onResumeSession: (sessionId: string, session?: SessionInfo) => void
@@ -317,7 +318,7 @@ interface ChatSidebarProps extends React.ComponentProps<typeof Sidebar> {
    *  context-menu "Open in split" path passes just a `dir`. */
   onNewSessionSplit: NewSessionSplitHandler
   onManageCronJob: (jobId: string) => void
-  onTriggerCronJob: (jobId: string) => Promise<void>
+  onTriggerCronJob: (jobId: string, ownerProfile?: string) => Promise<void>
 }
 
 export function ChatSidebar({
@@ -398,7 +399,6 @@ export function ChatSidebar({
   const agentsGrouped = grouping === 'project'
   const showAllSessions = useStore($sidebarShowAllSessions)
   const pinnedSessionIds = useStore($pinnedSessionIds)
-  const unconfirmedPinWrites = useStore($unconfirmedPinWrites)
   const pinsOpen = useStore($sidebarPinsOpen)
   const agentsOpen = useStore($sidebarRecentsOpen)
   const cronOpen = useStore($sidebarCronOpen)
@@ -521,10 +521,7 @@ export function ChatSidebar({
   // Archived rows are excluded from the sessions query, so Archived is a view of
   // its own set rather than a filter over this one — a flat list of archived
   // rows, no project tree, no date or status dividers.
-  const { filterRows, hideMessaging, isHiddenRow, visibleMessagingSessions } = useClassicMessagingFilter(
-    messagingSessions,
-    displayScope
-  )
+  const { filterRows, hideMessaging, isHiddenRow, visibleMessagingSessions } = useClassicMessagingFilter(messagingSessions, displayScope)
 
   const scopedSessions = useMemo(() => {
     const pool = showArchived ? archivedSessions : sessions
@@ -603,42 +600,19 @@ export function ChatSidebar({
   // Index sessions by every id a pin might be stored under — recents, cron,
   // messaging, AND project shelf rows (so pinned chats beyond page 1 resolve).
   const sessionByAnyId = useMemo(
-    () =>
-      buildSessionByAnyId(
-        mergeWithProjectShelf(visibleSessions, projectTree, hideMessaging),
-        visibleCronSessions,
-        visibleMessagingSessions
-      ),
+    () => buildSessionByAnyId(mergeWithProjectShelf(visibleSessions, projectTree, hideMessaging), visibleCronSessions, visibleMessagingSessions),
     [visibleSessions, projectTree, hideMessaging, visibleCronSessions, visibleMessagingSessions]
   )
 
-  // Local pin ids first (hand-picked order), then server-flagged pins the
+  // The user's order; before a pin has a slot, local pin ids first, then server-flagged pins the
   // local set doesn't know about — a backend `pinned=1` row must never be
   // invisible just because localStorage is cold or was clobbered (#85969) —
   // minus the rows whose flag our own in-flight pin write already contradicts.
-  const pinnedSessions = useMemo(
-    () =>
-      resolvePinnedSessions(
-        pinnedSessionIds,
-        sessionByAnyId,
-        [
-          ...mergeWithProjectShelf(visibleSessions, projectTree, hideMessaging),
-          ...cronSessions,
-          ...visibleMessagingSessions
-        ],
-        unconfirmedPinWrites
-      ),
-    [
-      pinnedSessionIds,
-      sessionByAnyId,
-      visibleSessions,
-      projectTree,
-      hideMessaging,
-      cronSessions,
-      visibleMessagingSessions,
-      unconfirmedPinWrites
-    ]
+  const pinnableRows = useMemo(
+    () => [...mergeWithProjectShelf(visibleSessions, projectTree, hideMessaging), ...cronSessions, ...visibleMessagingSessions],
+    [visibleSessions, projectTree, hideMessaging, cronSessions, visibleMessagingSessions]
   )
+  const pinnedSessions = useResolvedPins(sessionByAnyId, pinnableRows)
 
   // Every id a pin is reachable under: the raw stored ids, plus BOTH identities
   // of each session we resolved one to. A pin is stored on the durable lineage
@@ -675,8 +649,7 @@ export function ChatSidebar({
   // anything the active filters exclude, so filtering works the same whether
   // you're looking at the flat list or the lanes.
   const isHiddenFromProjects = useCallback(
-    (session: SessionInfo) =>
-      isHiddenRow(session) || isPinnedSession(session) || (filtersNarrow && !sessionMatchesFilters(session)),
+    (session: SessionInfo) => isHiddenRow(session) || isPinnedSession(session) || (filtersNarrow && !sessionMatchesFilters(session)),
     [isHiddenRow, isPinnedSession, filtersNarrow, sessionMatchesFilters]
   )
 
@@ -692,27 +665,7 @@ export function ChatSidebar({
     [sortedSessions, isPinnedSession]
   )
 
-  useEffect(() => {
-    const next = resolveManualSessionOrderIds(
-      unpinnedAgentSessions.map(s => s.id),
-      agentOrderIds,
-      agentOrderManual
-    )
-
-    if (!next.length && agentOrderManual) {
-      setSidebarSessionOrderManual(false)
-    }
-
-    if (!next.length && agentOrderIds.length) {
-      setSidebarSessionOrderIds([])
-
-      return
-    }
-
-    if (next.length && !sameIds(next, agentOrderIds)) {
-      setSidebarSessionOrderIds(next)
-    }
-  }, [agentOrderIds, agentOrderManual, unpinnedAgentSessions])
+  const reorderSessions = useSavedSessionOrder(unpinnedAgentSessions, filtersNarrow, showAllProfiles)
 
   // Recents render in recency order. The hand-picked order is layered on per date group inside the
   // section (orderRowsWithinGroups) rather than baked into the list here, so a drag ranks a row
@@ -993,18 +946,8 @@ export function ChatSidebar({
 
   // Entering a project lazily hydrates its full lanes (repo -> lane -> sessions)
   // from the backend — same grouping/ids as the overview, just with rows.
-  const entered = useEnteredProjectSessions(
-    enteredProjectId,
-    gatewayReady,
-    projectTree,
-    `${activeConnectionId}:${profileScope}`
-  )
-  const {
-    project: enteredProjectTree,
-    failed: projectLoadFailed,
-    loading: projectLoading,
-    retry: retryProject
-  } = entered
+  const entered = useEnteredProjectSessions(enteredProjectId, gatewayReady, projectTree, `${activeConnectionId}:${profileScope}`)
+  const { project: enteredProjectTree, failed: projectLoadFailed, loading: projectLoading, retry: retryProject } = entered
 
   // Prefer the hydrated tree; fall back to the overview node (empty lanes) while
   // the drill-in fetch is in flight, so the header/structure render immediately.
@@ -1161,15 +1104,16 @@ export function ChatSidebar({
   // A row's "Show all" hydrates raw backend lanes, which — like the drill-in —
   // must go through the same exclusion as the previews above (pins, filter
   // misses, optimistic removals), or a pinned chat renders twice and a
-  // just-deleted one comes back. The per-project count of loaded sessions
-  // that exclusion hides also corrects the backend's `sessionCount` in the
-  // "Show all N" label (a pin is always loaded — it renders in Pinned).
+  // just-deleted one comes back. The per-project count of loaded sessions that
+  // exclusion hides also corrects the backend's `sessionCount` in the "Show all
+  // N" label, except the rows projectModel already took off the tree's count.
   const overviewHidden = useMemo(() => {
     const isHidden = (session: SessionInfo) => isHiddenFromProjects(session) || removedSessionIds.has(session.id)
     const counts: Record<string, number> = {}
+    const isOffTree = takenOffTree(gatewayProjectTree, ownerKey, isHiddenFromProjects)
 
     for (const session of sessions) {
-      const projectId = isHidden(session) ? sessionBucketId(session, projects, projectOwners) : null
+      const projectId = isHidden(session) && !isOffTree(session) ? sessionBucketId(session, projects, projectOwners) : null
 
       if (projectId) {
         counts[projectId] = (counts[projectId] ?? 0) + 1
@@ -1177,7 +1121,7 @@ export function ChatSidebar({
     }
 
     return { isHidden, counts, ownerKey }
-  }, [sessions, projects, projectOwners, isHiddenFromProjects, removedSessionIds, ownerKey])
+  }, [sessions, projects, projectOwners, gatewayProjectTree, isHiddenFromProjects, removedSessionIds, ownerKey])
 
   const onEnterProject = useCallback(
     (id: string) => {
@@ -1289,8 +1233,7 @@ export function ChatSidebar({
       .map(([sourceId, list]) => {
         const ordered = [...list].sort((a, b) => sessionTime(b) - sessionTime(a))
         const known = messagingPlatformTotals[messagingTotalsKey(messagingProfile, sourceId)]
-        const unpinnedKnown =
-          known == null ? null : Math.max(0, known - distinctChatCount(pinnedBySource.get(sourceId) ?? []))
+        const unpinnedKnown = known == null ? null : Math.max(0, known - distinctChatCount(pinnedBySource.get(sourceId) ?? []))
         const total = Math.max(ordered.length, unpinnedKnown ?? 0)
 
         return {
@@ -1474,11 +1417,6 @@ export function ChatSidebar({
 
   // Each reorderable list reports its OWN new id order; persisting is a direct,
   // typed write — no id-prefix sniffing to figure out which level moved.
-  const reorderSessions = (ids: string[]) => {
-    setSidebarSessionOrderManual(true)
-    setSidebarSessionOrderIds(ids)
-  }
-
   // Persist the new project overview order (drag-to-reorder); orderByIds applies
   // it over the default sort, so stale/new ids reconcile on the next render.
   const reorderProjects = (ids: string[]) => setSidebarProjectOrderIds(ids)
@@ -1703,7 +1641,9 @@ export function ChatSidebar({
                 onReorderSessions={reorderPinned}
                 onResumeSession={onResumeSession}
                 onToggle={() => setSidebarPinsOpen(!pinsOpen)}
-                onTogglePin={(id, session) => (session ? unpinSessionDurable(id, session) : unpinSessionDurable(id))}
+                onTogglePin={(id, session) =>
+                  session ? unpinSessionDurable(id, session) : unpinSessionDurable(id)
+                }
                 onToggleUnread={toggleUnread}
                 open={pinsOpen}
                 pinned
