@@ -152,6 +152,52 @@ def _list_lines(feedback: Any, session_id: str) -> list[str]:
     return lines
 
 
+ATTACHMENTS_REFUSED_TEXT = (
+    "/ui tidak menerima lampiran: {count} lampiran tetap di composer. "
+    "Kirim tanpa lampiran untuk memakai /ui."
+)
+# What a visual surface draws instead of the sentence above. The renderer owns the component;
+# this is the contract it reads, so the words are never hardcoded per client.
+ATTACHMENT_REJECTED_NOTICE = "attachment_rejected"
+ATTACHMENT_REJECTED_ACTIONS = (
+    {"id": "send_as_message", "label": "Kirim sebagai pesan biasa"},
+    {"id": "discard_attachments", "label": "Buang lampiran"},
+)
+
+
+def _staged_attachments(session: Any) -> list[str]:
+    """The files staged on this session that no turn has taken yet.
+
+    ``prompt.submit`` stages them as ``attached_images``/``attached_media``; a ``TurnClaim``
+    takes them for a real turn. A command that answers before that claim still sees them here.
+    """
+    if not isinstance(session, dict):
+        return []
+    return [*(session.get("attached_images") or ()), *(session.get("attached_media") or ())]
+
+
+def _attachment_refusal(session: Any, count: int) -> dict:
+    """A command's answer when files are staged: say so, keep the files, name the next steps.
+
+    Nothing has taken the files yet, so leaving them staged is the hand-back; a claim that did
+    take them (a queued turn) gets them returned by ``TurnClaim.hand_back_attachments``.
+    """
+    claim = session.get("_turn_claim") if isinstance(session, dict) else None
+    if claim is not None and hasattr(claim, "hand_back_attachments"):
+        claim.hand_back_attachments(session)
+    return {
+        "action": "help",
+        "attachments_kept": count,
+        "text": ATTACHMENTS_REFUSED_TEXT.format(count=count),
+        "notice": {
+            "kind": ATTACHMENT_REJECTED_NOTICE,
+            "command": UI_COMMAND,
+            "attachment_count": count,
+            "actions": [dict(action) for action in ATTACHMENT_REJECTED_ACTIONS],
+        },
+    }
+
+
 def ui_feedback_body(text: Any, sid: str, params: Any, session: Any, *,
                      db_opener: Any = None) -> Optional[dict]:
     """The ``ui_feedback`` body for a ``/ui`` command, or ``None`` when *text* is a normal message."""
@@ -159,6 +205,10 @@ def ui_feedback_body(text: Any, sid: str, params: Any, session: Any, *,
     if parsed is None:
         return None
     action, tag = parsed
+
+    files = _staged_attachments(session)
+    if files:
+        return _attachment_refusal(session, len(files))
 
     if action == "help" or (action == "bad" and tag not in UI_TAGS):
         return {"action": "help", "text": USAGE_TEXT}

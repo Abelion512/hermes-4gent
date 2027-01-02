@@ -176,3 +176,55 @@ def test_a_normal_message_is_not_a_command():
     feedback = FakeFeedback()
     assert ui_feedback_body("halo", "s1", {}, {"history": []}, db_opener=opener(feedback)) is None
     assert feedback.records == [] and feedback.calls == []
+
+
+def test_ui_refuses_attachments_and_leaves_them_staged():
+    # The gate answers before TurnClaim exists, so a staged file would be swallowed here.
+    session = {"history": [], "attached_images": ["/tmp/one.png"], "attached_media": ["/tmp/two.mp4"]}
+
+    def explode(_session):
+        raise AssertionError("a refusal must not open state.db")
+
+    body = ui_feedback_body("/ui ok", "s1", {}, session, db_opener=explode)
+
+    assert body["action"] == "help"
+    assert body["attachments_kept"] == 2
+    assert "tidak menerima lampiran" in body["text"]
+    # The typed notice is what a visual surface draws; the text is the plain fallback.
+    assert body["notice"] == {
+        "kind": "attachment_rejected",
+        "command": "/ui",
+        "attachment_count": 2,
+        "actions": [
+            {"id": "send_as_message", "label": "Kirim sebagai pesan biasa"},
+            {"id": "discard_attachments", "label": "Buang lampiran"},
+        ],
+    }
+    assert session["attached_images"] == ["/tmp/one.png"]
+    assert session["attached_media"] == ["/tmp/two.mp4"]
+
+
+def test_ui_refusal_hands_back_what_a_claim_already_took():
+    class Claim:
+        def __init__(self):
+            self.handed = 0
+
+        def hand_back_attachments(self, session):
+            self.handed += 1
+            session["attached_images"] = ["/tmp/one.png"]
+
+    claim = Claim()
+    session = {"history": [], "attached_images": ["/tmp/one.png"], "_turn_claim": claim}
+
+    body = ui_feedback_body("/ui stats", "s1", {}, session)
+
+    assert body["attachments_kept"] == 1
+    assert claim.handed == 1
+
+
+def test_ui_with_nothing_staged_still_answers():
+    feedback = FakeFeedback()
+    body = ui_feedback_body("/ui list", "s1", {}, {"history": [], "attached_images": []},
+                            db_opener=opener(feedback))
+    assert body["action"] == "list"
+    assert feedback.calls == [("recent", "s1")]
