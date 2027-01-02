@@ -429,6 +429,12 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--portal-text-primary) 18%, transparent);
 }
 
+/* A dark card's thumbnail can be as bright as its ink, so the hairline takes more of the theme's
+   text colour there to keep the card's edge readable at low brightness. */
+:root.dark[data-shell='portal'] .discovery-artwork:not([data-artwork='none'], [data-artwork='vanilla']) {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--portal-text-primary) 55%, transparent);
+}
+
 :root[data-shell='portal'] .discovery-artwork[data-artwork='cathedral'] {
   --discovery-artwork-image: url('../../assets/artwork-cathedral-thumb.avif');
 }
