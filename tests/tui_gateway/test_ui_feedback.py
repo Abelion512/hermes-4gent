@@ -28,7 +28,8 @@ class FakeFeedback:
         self.undos = 0
         self.calls = []
 
-    def record(self, session_id, *, verdict, tag=None, message_id=None, answer_index=None, model=None, now=None):
+    def record(self, session_id, *, verdict, tag=None, message_id=None, answer_index=None, model=None, now=None,
+               target_index=None, note=None):
         self.records.append({
             "session_id": session_id,
             "verdict": verdict,
@@ -36,6 +37,8 @@ class FakeFeedback:
             "message_id": message_id,
             "answer_index": answer_index,
             "model": model,
+            "target_index": target_index,
+            "note": note,
         })
 
     def undo_last(self, session_id):
@@ -62,16 +65,16 @@ def opener(feedback):
     return _open
 
 @pytest.mark.parametrize("text,expected", [
-    ("/ui ok", ("ok", None)),
-    ("/ui ok please", ("ok", None)),
-    ("/ui bad gambar", ("bad", "gambar")),
-    ("/ui bad LAYOUT", ("bad", "layout")),
+    ("/ui ok - jawabannya pas", ("ok", None)),
+    ("/ui ok please", ("help", None)),
+    ("/ui bad gambar - foto ketiga blur", ("bad", "gambar")),
+    ("/ui bad LAYOUT - header nutupin tabel", ("bad", "layout")),
     ("/ui undo", ("undo", None)),
     ("/ui stats", ("stats", None)),
     ("/ui list", ("list", None)),
     ("/ui", ("help", None)),
     ("/ui nope", ("help", None)),
-    ("  /ui ok  ", ("ok", None)),
+    ("  /ui ok - rapi  ", ("ok", None)),
 ])
 def test_parse_ui_command(text, expected):
     assert parse_ui_command(text) == expected
@@ -108,10 +111,11 @@ def test_last_answer_counts_assistant_turns():
 
 def test_ok_writes_one_row_against_the_replied_message():
     feedback = FakeFeedback()
-    body = ui_feedback_body("/ui ok", "s1", {"reply_to": {"message_id": "m-1"}},
+    body = ui_feedback_body("/ui ok - tabelnya kebaca", "s1", {"reply_to": {"message_id": "m-1"}},
                             {"history": []}, db_opener=opener(feedback))
     assert body["action"] == "ok"
     assert body["text"] == "feedback sent · ok"
+    assert body["note"] == "tabelnya kebaca"
     assert feedback.records == [{
         "session_id": "s1",
         "verdict": "ok",
@@ -119,15 +123,18 @@ def test_ok_writes_one_row_against_the_replied_message():
         "message_id": "m-1",
         "answer_index": None,
         "model": None,
+        "target_index": None,
+        "note": "tabelnya kebaca",
     }]
 
 
 def test_bad_with_tag_records_the_tag():
     feedback = FakeFeedback()
-    body = ui_feedback_body("/ui bad lambat", "s1", {"reply_to": {"message_id": "m-1"}},
+    body = ui_feedback_body("/ui bad lambat - render 4 detik", "s1", {"reply_to": {"message_id": "m-1"}},
                             {"history": []}, db_opener=opener(feedback))
     assert body["text"] == "feedback sent · bad/lambat"
     assert feedback.records[0]["tag"] == "lambat"
+    assert feedback.records[0]["note"] == "render 4 detik"
     assert feedback.records[0]["verdict"] == "bad"
 
 
@@ -140,7 +147,7 @@ def test_unknown_tag_answers_usage_and_writes_nothing():
 
 def test_no_answer_anywhere_writes_nothing():
     feedback = FakeFeedback()
-    body = ui_feedback_body("/ui ok", "s1", {}, {"history": [{"role": "user"}]},
+    body = ui_feedback_body("/ui ok - apa saja", "s1", {}, {"history": [{"role": "user"}]},
                             db_opener=opener(feedback))
     assert body == {"action": "ok", "text": NO_ANSWER_TEXT}
     assert feedback.records == []
@@ -148,7 +155,7 @@ def test_no_answer_anywhere_writes_nothing():
 
 def test_falls_back_to_the_last_answer_without_a_reply():
     feedback = FakeFeedback()
-    body = ui_feedback_body("/ui ok", "s1", {},
+    body = ui_feedback_body("/ui ok - bagus", "s1", {},
                             {"history": [{"role": "assistant", "row_id": 3, "model": "m1"}]},
                             db_opener=opener(feedback))
     assert body["action"] == "ok"
@@ -216,13 +223,13 @@ class RicherFeedback(FakeFeedback):
 
 
 @pytest.mark.parametrize("text,action,tag,index,note", [
-    ("/ui ok", "ok", None, None, None),
-    ("/ui bad gambar", "bad", "gambar", None, None),
-    ("/ui bad gambar 3", "bad", "gambar", 3, None),
+    ("/ui ok - jawabannya jelas", "ok", None, None, "jawabannya jelas"),
+    ("/ui bad gambar - foto ketiga blur", "bad", "gambar", None, "foto ketiga blur"),
+    ("/ui bad gambar 3 - foto ketiga blur", "bad", "gambar", 3, "foto ketiga blur"),
     ("/ui bad layout - header nutupin tabel", "bad", "layout", None, "header nutupin tabel"),
     ("/ui bad gambar 3 - foto ketiga blur - masih kebaca", "bad", "gambar", 3, "foto ketiga blur - masih kebaca"),
-    ("/ui bad gambar 0", "help", None, None, None),
-    ("/ui bad warna", "bad", "warna", None, None),
+    ("/ui bad gambar 0 - blur", "help", None, None, None),
+    ("/ui bad warna - tidak masuk akal", "bad", "warna", None, "tidak masuk akal"),
     ("/ui bad gambar foto blur", "help", None, None, None),
     ("/ui", "help", None, None, None),
     ("/ui stats", "stats", None, None, None),
@@ -437,3 +444,23 @@ def test_a_store_that_will_not_open_answers_instead_of_raising():
     body = _body("/ui list", "s1", {}, {"history": []}, db_opener=broken)
 
     assert body == {"action": "list", "text": "state.db tidak tersedia"}
+
+
+def test_every_verdict_owes_a_reason():
+    """A tag names the kind of fault; the reason is the reader's own words, and every verdict needs one."""
+    for text in ("/ui ok", "/ui bad gambar", "/ui bad gambar 3"):
+        feedback = RicherFeedback()
+        body = _body(text, "s1", {"reply_to": {"message_id": "m-1"}}, {"history": []},
+                     db_opener=opener(feedback))
+
+        assert body == {"action": "help", "text": USAGE_TEXT}, text
+        assert feedback.records == [], text
+
+
+def test_a_reason_typed_after_ok_is_stored_instead_of_dropped():
+    feedback = RicherFeedback()
+    body = _body("/ui ok - tabelnya kebaca", "s1", {"reply_to": {"message_id": "m-1"}}, {"history": []},
+                 db_opener=opener(feedback))
+
+    assert body["action"] == "ok"
+    assert feedback.records[0]["note"] == "tabelnya kebaca"
