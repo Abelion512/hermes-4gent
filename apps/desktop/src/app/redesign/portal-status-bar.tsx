@@ -53,6 +53,7 @@ import {
 } from '@/store/statusbar-prefs'
 
 import { usePortalStatusBarCopy } from './portal-status-bar-copy'
+import { useArtworkContrast } from './use-artwork-contrast'
 
 /** The classic statusbar's live readouts that belong on the redesign's bar, in bar order:
  *  workspace first, then turn/cache/usage/resource readouts, then approval mode. */
@@ -196,6 +197,11 @@ export function PortalStatusBar({ children }: { children?: ReactNode }) {
 
   useCollapsedApprovalModeSync(portal, effectiveOpen)
 
+  // The bar reads its own contrast off the artwork behind it (use-artwork-contrast.ts): the theme is
+  // the same on every picture, the picture is not.
+  const barContrastRef = useRef<HTMLDivElement>(null)
+  useArtworkContrast(barContrastRef, shown)
+
   useEffect(() => {
     const root = document.documentElement
 
@@ -208,7 +214,12 @@ export function PortalStatusBar({ children }: { children?: ReactNode }) {
     return null
   }
   const frame = (
-    <div data-modal-inert="" data-open={open || undefined} data-slot="portal-status-bar">
+    <div
+      data-modal-inert=""
+      data-open={open || undefined}
+      data-slot="portal-status-bar"
+      ref={barContrastRef}
+    >
       <PortalStatusBarMenuContext.Provider value={open}>{children}</PortalStatusBarMenuContext.Provider>
       <Tip label={<TipKeybindLabel actionId="view.toggleStatusbar" text={label} />}>
         <button
@@ -537,9 +548,12 @@ export function PortalSystemStatus(props: { contributed: ReadonlySet<string>; it
   const advanced = useStore($showsAdvancedChrome)
   const open = useStore($portalStatusBarOpen)
   const hiddenByViewport = useBarHiddenByViewport()
+  const surfaceRef = useRef<HTMLDivElement>(null)
+
+  useArtworkContrast(surfaceRef)
 
   return (
-    <div data-slot="portal-system-status">
+    <div data-slot="portal-system-status" ref={surfaceRef}>
       <StatusbarControls
         items={systemStatusItems(props.items, props.contributed, advanced && open && !hiddenByViewport)}
         sidebar

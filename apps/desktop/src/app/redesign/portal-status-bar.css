@@ -142,7 +142,7 @@
   padding: 0 0.375rem;
   border-radius: var(--portal-radius-surface);
   background: var(--portal-status-chip-fill);
-  color: var(--portal-text-primary);
+  color: var(--status-bar-ink, var(--portal-text-primary));
   font-family: var(--portal-font-signal);
   font-size: var(--portal-type-micro-size);
   font-weight: var(--portal-weight-display);
@@ -179,7 +179,7 @@
   place-items: center;
   border-radius: var(--portal-radius-surface);
   background: var(--portal-status-chip-fill);
-  color: var(--portal-text-primary);
+  color: var(--status-bar-ink, var(--portal-text-primary));
   cursor: pointer;
 }
 
@@ -257,3 +257,37 @@
 :root[data-shell="portal"] [data-slot="portal-status-bar"] { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -ms-overflow-style: none; overscroll-behavior-x: contain; }
 :root[data-shell="portal"] [data-slot="portal-status-bar"]::-webkit-scrollbar { display: none; }
 :root[data-shell="portal"] [data-slot="portal-status-bar"] > * { flex: 0 0 auto; }
+
+/* The bar's own contrast step (use-artwork-contrast.ts). The artwork behind the bar decides how far
+   the bar has to move to stay readable: the hook samples it and writes the three properties below
+   onto the bar, so nothing here needs to know which picture is up. With nothing sampled they are the
+   bar's present colours, and the scrim is invisible. Local to the bar: no theme token, no artwork
+   plate, and no other surface changes. */
+:root[data-shell='portal'] [data-slot='portal-status-bar'],
+:root[data-shell='portal'] [data-slot='portal-system-status'] {
+  --status-bar-ink: var(--portal-text-primary);
+  --status-bar-scrim: transparent;
+  --status-bar-scrim-alpha: 0;
+  /* The bar keeps the position its own rule gives it: this step only paints behind it. */
+  isolation: isolate;
+}
+
+/* The System popover's status row is in flow, so it takes the containing block the scrim needs. */
+:root[data-shell='portal'] [data-slot='portal-system-status'] {
+  position: relative;
+}
+
+/* One layer, behind the chips and under the pointer: a scrim on the bar's own box, at the opacity the
+   sample asked for. It is a child of the bar, so it scrolls and clips with the chips it sits behind. */
+:root[data-shell='portal'] [data-slot='portal-status-bar']::before,
+:root[data-shell='portal'] [data-slot='portal-system-status']::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: var(--portal-radius-surface);
+  background: var(--status-bar-scrim);
+  opacity: var(--status-bar-scrim-alpha);
+  transition: opacity var(--portal-motion-slow) var(--portal-ease);
+}
