@@ -475,7 +475,12 @@ def test_worktree_create_keeps_gits_real_error_instead_of_asking_to_init(client,
     orphan.mkdir()
     (orphan / ".git").write_text(f"gitdir: {tmp_path}/moved/.git/worktrees/orphan\n", encoding="utf-8")
     broken = client.post("/api/git/worktree/create", json={"path": str(orphan), "name": "wt"})
-    assert broken.status_code == 400 and "not a git repository: " in broken.json()["detail"]
+    assert broken.status_code == 400
+    # git words a gitfile that points nowhere differently across versions: "not a git repository: <path>"
+    # on older builds, "gitfile does not point to a valid repository: <path>" on newer ones. Either is
+    # git's own answer, which this route relays instead of asking to init.
+    detail = broken.json()["detail"]
+    assert "not a git repository: " in detail or "gitfile does not point to a valid repository" in detail
 
     repo = tmp_path / "someone-elses"
     repo.mkdir()
