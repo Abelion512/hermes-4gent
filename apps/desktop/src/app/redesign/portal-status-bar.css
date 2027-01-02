@@ -258,8 +258,13 @@
   --status-bar-ink: var(--portal-text-primary);
   --status-bar-scrim: transparent;
   --status-bar-scrim-alpha: 0;
-  position: relative;
+  /* The bar keeps the position its own rule gives it: this step only paints behind it. */
   isolation: isolate;
+}
+
+/* The System popover's status row is in flow, so it takes the containing block the scrim needs. */
+:root[data-shell='portal'] [data-slot='portal-system-status'] {
+  position: relative;
 }
 
 /* One layer, behind the chips and under the pointer: a scrim on the bar's own box, at the opacity the

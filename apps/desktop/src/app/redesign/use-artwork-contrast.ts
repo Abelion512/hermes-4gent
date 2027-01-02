@@ -12,10 +12,22 @@
 import { useEffect, type RefObject } from 'react'
 
 import { artworkRect, sampleBox, samplePixels } from './status-bar-artwork'
-import { contrastRatio, over, parseColour, planContrast, type ContrastPlan, type Rgb } from './status-bar-contrast'
+import {
+  DIMMEST_BRIGHTNESS,
+  contrastRatio,
+  over,
+  parseColour,
+  planContrast,
+  type ContrastPlan,
+  type Rgb
+} from './status-bar-contrast'
 
 const COLUMNS = 16
 const ROWS = 4
+
+/** Figma's frame, the numbers portal-artwork.css lays the art out against. */
+const FRAME_WIDTH = 1280
+const FRAME_HEIGHT = 880
 
 /** The artwork is a CSS background layer, so its numbers are read off the root's computed style. */
 interface ArtworkReading {
@@ -56,7 +68,9 @@ function readArtwork(root: HTMLElement): ArtworkReading | null {
     return null
   }
 
-  const unit = parseFloat(style.getPropertyValue('--artwork-unit'))
+  // The CSS says `max(100vw / 1280, 100vh / 880)`; a computed custom property keeps that expression
+  // as text, so the same number is taken from the window it is computed against.
+  const unit = Math.max(window.innerWidth / FRAME_WIDTH, window.innerHeight / FRAME_HEIGHT)
   const geometry = {
     x: numberVar(style, '--artwork-x'),
     y: numberVar(style, '--artwork-y'),
@@ -176,7 +190,9 @@ export function useArtworkContrast(ref: RefObject<HTMLElement | null>, enabled =
           planContrast({
             backdrops,
             ink: ink.colour,
-            scrims: scrims.flatMap(candidate => (candidate ? [candidate.colour] : []))
+            scrims: scrims.flatMap(candidate => (candidate ? [candidate.colour] : [])),
+            // The floor is the dimmest display, so one plan holds at every brightness above it.
+            brightness: DIMMEST_BRIGHTNESS
           })
         )
       }

@@ -74,7 +74,7 @@ export function samplePixels(
   columns: number,
   rows: number
 ): Rgb[] | null {
-  if (typeof document === 'undefined' || source.width <= 0 || source.height <= 0) {
+  if (typeof document === 'undefined') {
     return null
   }
 

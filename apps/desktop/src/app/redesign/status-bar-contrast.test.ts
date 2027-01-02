@@ -56,6 +56,29 @@ describe('the contrast maths the bar plans with', () => {
     expect(parseColour('#0d0d0e')).toEqual({ r: 13, g: 13, b: 14, a: 1 })
     expect(parseColour('color-mix(in srgb, white 5%, black)')).toBeNull()
   })
+
+  it('reads the forms a colour-mixed token actually computes to', () => {
+    // Chrome reports a `color-mix()` result as `color(srgb …)`, and an oklch token as `oklch(…)`:
+    // both were dead ends that left the bar unadapted.
+    const mixed = parseColour('color(srgb 0.95 0.95 0.96)')
+
+    expect(mixed).not.toBeNull()
+    expect(mixed?.r).toBeCloseTo(242.25, 4)
+    expect(mixed?.g).toBeCloseTo(242.25, 4)
+    expect(mixed?.b).toBeCloseTo(244.8, 4)
+    expect(mixed?.a).toBe(1)
+
+    const translucent = parseColour('color(srgb 0.1 0.1 0.12 / 0.6)')
+
+    expect(translucent?.r).toBeCloseTo(25.5, 4)
+    expect(translucent?.b).toBeCloseTo(30.6, 4)
+    expect(translucent?.a).toBe(0.6)
+
+    const dark = parseColour('oklch(0.269 0 0)')
+
+    expect(dark).not.toBeNull()
+    expect(relativeLuminance(dark as { r: number; g: number; b: number })).toBeLessThan(0.02)
+  })
 })
 
 describe('the plan the bar follows', () => {

@@ -72,40 +72,105 @@ export function over(top: Rgba, bottom: Rgb): Rgb {
   }
 }
 
-/** `rgb(r, g, b)` / `rgb(r g b / a)` / `rgba(...)` / `#rrggbb`, as getComputedStyle hands them over. */
+/** sRGB channels from an `oklch()` value: the form Chrome reports a colour-mixed token in. */
+function oklchToSrgb(l: number, c: number, hDeg: number): Rgb {
+  const h = (hDeg * Math.PI) / 180
+  const a = c * Math.cos(h)
+  const b = c * Math.sin(h)
+
+  const l_ = (l + 0.3963377774 * a + 0.2158037573 * b) ** 3
+  const m_ = (l - 0.1055613458 * a - 0.0638541728 * b) ** 3
+  const s_ = (l - 0.0894841775 * a - 1.291485548 * b) ** 3
+
+  const linear = [
+    4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
+    -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
+    -0.0041960863 * l_ - 0.7034186147 * m_ + 1.707614701 * s_
+  ]
+
+  const encoded = linear.map(channel => {
+    const value = channel <= 0.0031308 ? 12.92 * channel : 1.055 * channel ** (1 / 2.4) - 0.055
+
+    return clamp(value, 0, 1) * 255
+  })
+
+  return { r: encoded[0], g: encoded[1], b: encoded[2] }
+}
+
+/**
+ * The colours `getComputedStyle` hands over, in every form these tokens resolve to: `rgb()`/`rgba()`,
+ * `#rrggbb`, `color(srgb r g b / a)` (what a colour-mixed token computes to) and `oklch()`. Anything
+ * else — a gradient, a `currentColor`, a token the browser could not resolve — reads as null, and the
+ * caller then leaves the bar alone instead of guessing.
+ */
 export function parseColour(value: string): Rgba | null {
   const text = value.trim().toLowerCase()
 
   const hex = /^#([0-9a-f]{6})([0-9a-f]{2})?$/.exec(text)
   if (hex) {
     const digits = hex[1]
-    const alpha = hex[2] ? parseInt(hex[2], 16) / 255 : 1
 
     return {
       r: parseInt(digits.slice(0, 2), 16),
       g: parseInt(digits.slice(2, 4), 16),
       b: parseInt(digits.slice(4, 6), 16),
-      a: alpha
+      a: hex[2] ? parseInt(hex[2], 16) / 255 : 1
     }
   }
 
   const rgb = /^rgba?\(([^)]+)\)$/.exec(text)
-  if (!rgb) {
-    return null
+  if (rgb) {
+    const parts = rgb[1]
+      .split(/[\s,/]+/)
+      .filter(part => part.length > 0)
+      .map(part => (part.endsWith('%') ? (parseFloat(part) / 100) * 255 : parseFloat(part)))
+
+    if (parts.length < 3 || parts.some(Number.isNaN)) {
+      return null
+    }
+
+    const alpha = parts.length > 3 ? parts[3] : 1
+
+    return { r: parts[0], g: parts[1], b: parts[2], a: alpha > 1 ? alpha / 255 : alpha }
   }
 
-  const parts = rgb[1]
-    .split(/[\s,/]+/)
-    .filter(part => part.length > 0)
-    .map(part => (part.endsWith('%') ? (parseFloat(part) / 100) * 255 : parseFloat(part)))
+  const srgb = /^color\(\s*srgb\s+([^)]+)\)$/.exec(text)
+  if (srgb) {
+    const parts = srgb[1]
+      .split(/[\s/]+/)
+      .filter(part => part.length > 0)
+      .map(part => (part.endsWith('%') ? parseFloat(part) / 100 : parseFloat(part)))
 
-  if (parts.length < 3 || parts.some(Number.isNaN)) {
-    return null
+    if (parts.length < 3 || parts.slice(0, 3).some(Number.isNaN)) {
+      return null
+    }
+
+    return {
+      r: clamp(parts[0], 0, 1) * 255,
+      g: clamp(parts[1], 0, 1) * 255,
+      b: clamp(parts[2], 0, 1) * 255,
+      a: parts.length > 3 && !Number.isNaN(parts[3]) ? clamp(parts[3], 0, 1) : 1
+    }
   }
 
-  const alpha = parts.length > 3 ? parts[3] : 1
+  const oklch = /^oklch\(([^)]+)\)$/.exec(text)
+  if (oklch) {
+    const parts = oklch[1]
+      .split(/[\s/]+/)
+      .filter(part => part.length > 0)
+      .map(part => (part.endsWith('%') ? parseFloat(part) / 100 : parseFloat(part)))
 
-  return { r: parts[0], g: parts[1], b: parts[2], a: alpha > 1 ? alpha / 255 : alpha }
+    if (parts.length < 3 || parts.slice(0, 3).some(Number.isNaN)) {
+      return null
+    }
+
+    return {
+      ...oklchToSrgb(parts[0], parts[1], parts[2]),
+      a: parts.length > 3 && !Number.isNaN(parts[3]) ? clamp(parts[3], 0, 1) : 1
+    }
+  }
+
+  return null
 }
 
 /** The dimmest display the bar has to stay readable on: 20% brightness (the brief's floor). */
