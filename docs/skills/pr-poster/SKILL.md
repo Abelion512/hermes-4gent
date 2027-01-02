@@ -1,6 +1,6 @@
 # The poster on every pull request
 
-One picture per pull request, attached in `## Infographic`. Its job: a person who never opens the diff
+One picture per pull request, referenced from `## Infographic`. Its job: a person who never opens the diff
 sees what changed, in five seconds.
 
 The poster is not evidence. Real screenshots stay in `## Screenshots`, and the poster never claims
@@ -143,7 +143,7 @@ canvas.save(OUT)
 One render is the rule. At most one retry, and only when the brief was wrong, not when the generator
 drifted.
 
-## Step 6: QC before attaching
+## Step 6: QC before committing
 
 Seven questions, every answer yes.
 
@@ -157,23 +157,34 @@ Seven questions, every answer yes.
 
 ## Where it goes
 
-Upload exactly one poster as an image attachment in the GitHub PR body. Link the returned attachment
-URL under `## Infographic`, then put exactly one line below it:
+Upload exactly one poster per pull request as a GitHub attachment, and never commit it. The poster is
+evidence for one body, not a repository artifact.
+
+1. Open the pull request's comment box and paste the PNG into it; dragging the file in works too.
+   GitHub uploads it and inserts the markdown for you. The description editor's attach control opens a
+   native file dialog instead, so the comment box is the surface that works from a browser.
+2. Copy the `https://github.com/user-attachments/assets/<uuid>` URL out of the markdown GitHub inserted.
+   Do not post the comment: the upload has already happened. Clear the box and leave.
+3. Put that markdown under `## Infographic`, with exactly one line below it:
 
 ```
-digambar untuk head `<short sha of the PR head>`
+![the claim](https://github.com/user-attachments/assets/<uuid>)
+digambar untuk head <full head sha>
 ```
 
-The line must match the PR head for which the poster was drawn. If later commits change the head, update
-the line only if the poster still depicts that head; otherwise redraw and attach a conforming poster.
-The poster stays out of git history; do not add a copy in the repository.
+Never commit the poster, never put it under `docs/`, and never point the body at a
+`raw.githubusercontent.com` URL. An attachment URL keeps working when the branch moves; a committed
+binary stays in the repository history for good.
+
+The stamp line names the head the poster was drawn for. If a later commit changes the head, update that
+line only while the poster still depicts that head; otherwise draw it again and attach the new image.
 
 ## File size
 
-Keep the attached poster at 1024 x 1102 and at or under 512000 bytes as a PNG. Check the image after
-upload to confirm it renders clearly and its dimensions remain intact. Do not lower the resolution or
-switch to JPEG; the picture has to look the same. When a render comes back smaller than 1024 wide,
-scale it up to 1024 x 1102 before attaching rather than attaching it short.
+Keep the committed poster at 1024 x 1102 and at or under 512000 bytes as a PNG. Check the image after
+it is committed to confirm it renders clearly and its dimensions remain intact. Do not lower the
+resolution or switch to JPEG; the picture has to look the same. When a render comes back smaller than
+1024 wide, scale it up to 1024 x 1102 before committing rather than committing it short.
 
 ## Limits
 
