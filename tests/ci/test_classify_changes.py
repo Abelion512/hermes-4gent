@@ -347,6 +347,10 @@ CASES = {
         ["scripts/ci/oxlint-check.mjs"],
         _lanes(python=True, frontend=True),
     ),
+    "screenshot capture and stub scripts → python + frontend": (
+        ["scripts/ci/pr_screenshots.mjs", "scripts/ci/openai_stub.mjs"],
+        _lanes(python=True, frontend=True),
+    ),
     "web oxlint config → frontend": (
         ["web/oxlint.config.ts"],
         _lanes(frontend=True),
