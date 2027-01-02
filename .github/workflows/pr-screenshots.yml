@@ -77,6 +77,77 @@ jobs:
         with:
           command: just js-install
 
+      - name: Start a local OpenAI-compatible stub
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/openai-stub.mjs" <<'STUB'
+          // A deterministic, offline stand-in for an inference provider: it answers
+          // /v1/models and streams one fixed chat completion, so the app's chat runs
+          // in the screenshot without a network call, a key or a rate limit.
+          import http from 'node:http'
+
+          const PORT = Number(process.env.STUB_PORT || 8971)
+          const REPLY = 'Hello from the local stub. This reply comes from the app running on the runner.'
+
+          const send = (res, code, body) => {
+            res.writeHead(code, { 'content-type': 'application/json' })
+            res.end(JSON.stringify(body))
+          }
+
+          const server = http.createServer((req, res) => {
+            const url = req.url || '/'
+            if (req.method === 'GET' && url.startsWith('/v1/models')) {
+              return send(res, 200, { object: 'list', data: [{ id: 'mock-model', object: 'model', owned_by: 'local-stub' }] })
+            }
+            if (req.method === 'POST' && url.startsWith('/v1/chat/completions')) {
+              let raw = ''
+              req.on('data', (chunk) => { raw += chunk })
+              req.on('end', () => {
+                let stream = false
+                try { stream = JSON.parse(raw || '{}').stream === true } catch { stream = false }
+                const id = `chatcmpl-stub-${Date.now()}`
+                if (!stream) {
+                  return send(res, 200, {
+                    id,
+                    object: 'chat.completion',
+                    created: Math.floor(Date.now() / 1000),
+                    model: 'mock-model',
+                    choices: [{ index: 0, message: { role: 'assistant', content: REPLY }, finish_reason: 'stop' }],
+                    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }
+                  })
+                }
+                res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
+                const chunk = (delta, finish) => res.write(`data: ${JSON.stringify({
+                  id,
+                  object: 'chat.completion.chunk',
+                  created: Math.floor(Date.now() / 1000),
+                  model: 'mock-model',
+                  choices: [{ index: 0, delta, finish_reason: finish }]
+                })}\n\n`)
+                chunk({ role: 'assistant', content: '' }, null)
+                for (const piece of REPLY.match(/.{1,24}/g) || []) chunk({ content: piece }, null)
+                chunk({}, 'stop')
+                res.write('data: [DONE]\n\n')
+                res.end()
+              })
+              return
+            }
+            if (req.method === 'GET' && url.startsWith('/v1/')) {
+              return send(res, 200, { object: 'list', data: [] })
+            }
+            send(res, 404, { error: { message: `no stub route for ${req.method} ${url}` } })
+          })
+
+          server.listen(PORT, '127.0.0.1', () => console.log(`stub listening on http://127.0.0.1:${PORT}`))
+          STUB
+          nohup node "$RUNNER_TEMP/openai-stub.mjs" > "$RUNNER_TEMP/openai-stub.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/openai-stub.pid"
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8971/v1/models > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -s http://127.0.0.1:8971/v1/models
+
       - name: Build the webapp bundle
         env:
           HERMES_WEB_BUILD_LIGHT: '1'
@@ -111,11 +182,25 @@ jobs:
           webapp["enabled"] = True
           webapp.setdefault("host", "127.0.0.1")
           webapp.setdefault("port", 9120)
+          # Point the app at the local stub: config.yaml is the source of truth for
+          # endpoint URLs, and a bare `custom` provider reads base_url from here.
+          model = config.setdefault("model", {})
+          model["default"] = "mock-model"
+          model["provider"] = "custom"
+          model["base_url"] = "http://127.0.0.1:8971/v1"
+          model.setdefault("context_length", 64000)
+          config["custom_providers"] = [
+              entry for entry in (config.get("custom_providers") or [])
+              if (entry or {}).get("name") != "Mock"
+          ] + [{"name": "Mock", "base_url": "http://127.0.0.1:8971/v1", "key_env": "OPENAI_API_KEY"}]
+          config["onboarding"] = {**(config.get("onboarding") or {}), "run": False}
+          config["approvals"] = {**(config.get("approvals") or {}), "mode": "off"}
           path.write_text(yaml.safe_dump(config, sort_keys=False))
           print("webapp.enabled =", webapp["enabled"], "in", path)
           PYCFG
-          nohup "$HERMES" serve > /tmp/gateway.log 2>&1 &
-          echo $! > /tmp/gateway.pid
+          export OPENAI_API_KEY="${OPENAI_API_KEY:-local-stub}"
+          nohup "$HERMES" serve > "$RUNNER_TEMP/gateway.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/gateway.pid"
           for i in $(seq 1 90); do
             code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9120/webapp/ || true)
             echo "gateway probe $i: $code"
@@ -125,7 +210,7 @@ jobs:
           code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9120/webapp/ || true)
           if [ "$code" != "302" ] && [ "$code" != "200" ]; then
             echo "::error::gateway never served the webapp (last code $code)"
-            tail -60 /tmp/gateway.log || true
+            tail -60 "$RUNNER_TEMP/gateway.log" || true
             exit 1
           fi
 
@@ -147,7 +232,7 @@ jobs:
 
       - name: Gateway log
         if: always()
-        run: tail -80 /tmp/gateway.log || true
+        run: tail -80 "$RUNNER_TEMP/gateway.log" || true
 
       - name: Upload screenshots
         if: always()
