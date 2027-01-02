@@ -177,7 +177,7 @@ interface SlashActionCtx {
   userCommand?: boolean
 }
 
-interface SlashCommandDeps {
+export interface SlashCommandDeps {
   activeSessionIdRef: MutableRefObject<string | null>
   appendSessionTextMessage: (
     sessionId: string,
