@@ -204,6 +204,139 @@ function hslToSrgb(hDeg: number, s: number, l: number): Rgb {
   return { r: channel(1 / 3) * 255, g: channel(0) * 255, b: channel(-1 / 3) * 255 }
 }
 
+/** One colour form: the whole-string pattern and the parser for the captured body. */
+interface ColourForm {
+  readonly pattern: RegExp
+  readonly parse: (body: string) => Rgba | null
+}
+
+function splitColourParts(body: string, min: number, max: number): string[] | null {
+  const parts = tokensOf(body)
+
+  return parts.length < min || parts.length > max ? null : parts
+}
+
+function parseHex(digits: string): Rgba | null {
+  const full = digits.length <= 4 ? [...digits].map(digit => digit + digit).join('') : digits
+
+  return {
+    r: parseInt(full.slice(0, 2), 16),
+    g: parseInt(full.slice(2, 4), 16),
+    b: parseInt(full.slice(4, 6), 16),
+    a: full.length === 8 ? parseInt(full.slice(6, 8), 16) / 255 : 1
+  }
+}
+
+function parseRgbBody(body: string): Rgba | null {
+  const parts = splitColourParts(body, 3, 4)
+
+  if (!parts) {
+    return null
+  }
+
+  const r = channel255(parts[0])
+  const g = channel255(parts[1])
+  const b = channel255(parts[2])
+  const a = alphaOf(parts[3])
+
+  return r === null || g === null || b === null || a === null ? null : { r, g, b, a }
+}
+
+function srgbChannel(raw: string): number | null {
+  const parsed = component(raw)
+
+  return parsed ? clamp(parsed.percent ? parsed.value / 100 : parsed.value, 0, 1) * 255 : null
+}
+
+function parseSrgbBody(body: string): Rgba | null {
+  const parts = splitColourParts(body, 3, 4)
+
+  if (!parts) {
+    return null
+  }
+
+  const r = srgbChannel(parts[0])
+  const g = srgbChannel(parts[1])
+  const b = srgbChannel(parts[2])
+  const a = alphaOf(parts[3])
+
+  return r === null || g === null || b === null || a === null ? null : { r, g, b, a }
+}
+
+function parseHslBody(body: string): Rgba | null {
+  const parts = splitColourParts(body, 3, 4)
+
+  if (!parts) {
+    return null
+  }
+
+  const hue = hueDegrees(parts[0])
+  const saturation = component(parts[1])
+  const lightness = component(parts[2])
+  const a = alphaOf(parts[3])
+
+  if (hue === null || !saturation || !lightness || a === null) {
+    return null
+  }
+
+  return { ...hslToSrgb(hue, saturation.value / 100, lightness.value / 100), a }
+}
+
+function parseOklchBody(body: string): Rgba | null {
+  const parts = splitColourParts(body, 3, 4)
+
+  if (!parts) {
+    return null
+  }
+
+  const lightness = component(parts[0])
+  const chroma = component(parts[1])
+  const hue = hueDegrees(parts[2])
+  const a = alphaOf(parts[3])
+
+  if (!lightness || !chroma || hue === null || a === null) {
+    return null
+  }
+
+  const l = lightness.percent ? lightness.value / 100 : lightness.value
+  const c = Math.max(0, chroma.percent ? (chroma.value / 100) * 0.4 : chroma.value)
+
+  return { ...oklchToSrgb(clamp(l, 0, 1), c, hue), a }
+}
+
+function parseOklabBody(body: string): Rgba | null {
+  const parts = splitColourParts(body, 3, 4)
+
+  if (!parts) {
+    return null
+  }
+
+  const lightness = component(parts[0])
+  const axisA = component(parts[1])
+  const axisB = component(parts[2])
+  const a = alphaOf(parts[3])
+
+  if (!lightness || !axisA || !axisB || a === null) {
+    return null
+  }
+
+  const l = clamp(lightness.percent ? lightness.value / 100 : lightness.value, 0, 1)
+  const av = axisA.percent ? (axisA.value / 100) * 0.4 : axisA.value
+  const bv = axisB.percent ? (axisB.value / 100) * 0.4 : axisB.value
+
+  return { ...oklabToSrgb(l, av, bv), a }
+}
+
+/** Every colour form the computed-style tokens take, in the order they are tried. */
+const COLOUR_FORMS: readonly ColourForm[] = [
+  { pattern: /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/, parse: parseHex },
+  { pattern: /^rgba?\(([^)]+)\)$/, parse: parseRgbBody },
+  { pattern: /^color\(\s*srgb\s+([^)]+)\)$/, parse: parseSrgbBody },
+  { pattern: /^hsla?\(([^)]+)\)$/, parse: parseHslBody },
+  { pattern: /^oklch\(([^)]+)\)$/, parse: parseOklchBody },
+  { pattern: /^oklab\(([^)]+)\)$/, parse: parseOklabBody }
+]
+
 /**
  * The colours `getComputedStyle` hands over, in every form these tokens resolve to: `rgb()`/`rgba()`,
  * `#rgb`/`#rgba`/`#rrggbb`/`#rrggbbaa`, `hsl()`/`hsla()`, `color(srgb r g b / a)` (what a
@@ -218,125 +351,12 @@ export function parseColour(value: string): Rgba | null {
     return { r: 0, g: 0, b: 0, a: 0 }
   }
 
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/.exec(text)
-  if (hex) {
-    const digits = hex[1]
-    const full = digits.length <= 4 ? [...digits].map(digit => digit + digit).join('') : digits
+  for (const form of COLOUR_FORMS) {
+    const match = form.pattern.exec(text)
 
-    return {
-      r: parseInt(full.slice(0, 2), 16),
-      g: parseInt(full.slice(2, 4), 16),
-      b: parseInt(full.slice(4, 6), 16),
-      a: full.length === 8 ? parseInt(full.slice(6, 8), 16) / 255 : 1
+    if (match) {
+      return form.parse(match[1])
     }
-  }
-
-  const rgb = /^rgba?\(([^)]+)\)$/.exec(text)
-  if (rgb) {
-    const parts = tokensOf(rgb[1])
-
-    if (parts.length < 3 || parts.length > 4) {
-      return null
-    }
-
-    const r = channel255(parts[0])
-    const g = channel255(parts[1])
-    const b = channel255(parts[2])
-    const a = alphaOf(parts[3])
-
-    return r === null || g === null || b === null || a === null ? null : { r, g, b, a }
-  }
-
-  const srgb = /^color\(\s*srgb\s+([^)]+)\)$/.exec(text)
-  if (srgb) {
-    const parts = tokensOf(srgb[1])
-
-    if (parts.length < 3 || parts.length > 4) {
-      return null
-    }
-
-    const channel = (raw: string): number | null => {
-      const parsed = component(raw)
-
-      return parsed ? clamp(parsed.percent ? parsed.value / 100 : parsed.value, 0, 1) * 255 : null
-    }
-
-    const r = channel(parts[0])
-    const g = channel(parts[1])
-    const b = channel(parts[2])
-    const a = alphaOf(parts[3])
-
-    return r === null || g === null || b === null || a === null ? null : { r, g, b, a }
-  }
-
-  const hsl = /^hsla?\(([^)]+)\)$/.exec(text)
-  if (hsl) {
-    const parts = tokensOf(hsl[1])
-
-    if (parts.length < 3 || parts.length > 4) {
-      return null
-    }
-
-    const hue = hueDegrees(parts[0])
-    const saturation = component(parts[1])
-    const lightness = component(parts[2])
-    const a = alphaOf(parts[3])
-
-    if (hue === null || !saturation || !lightness || a === null) {
-      return null
-    }
-
-    return {
-      ...hslToSrgb(hue, saturation.value / 100, lightness.value / 100),
-      a
-    }
-  }
-
-  const oklch = /^oklch\(([^)]+)\)$/.exec(text)
-  if (oklch) {
-    const parts = tokensOf(oklch[1])
-
-    if (parts.length < 3 || parts.length > 4) {
-      return null
-    }
-
-    const lightness = component(parts[0])
-    const chroma = component(parts[1])
-    const hue = hueDegrees(parts[2])
-    const a = alphaOf(parts[3])
-
-    if (!lightness || !chroma || hue === null || a === null) {
-      return null
-    }
-
-    const l = lightness.percent ? lightness.value / 100 : lightness.value
-    const c = Math.max(0, chroma.percent ? (chroma.value / 100) * 0.4 : chroma.value)
-
-    return { ...oklchToSrgb(clamp(l, 0, 1), c, hue), a }
-  }
-
-  const oklab = /^oklab\(([^)]+)\)$/.exec(text)
-  if (oklab) {
-    const parts = tokensOf(oklab[1])
-
-    if (parts.length < 3 || parts.length > 4) {
-      return null
-    }
-
-    const lightness = component(parts[0])
-    const axisA = component(parts[1])
-    const axisB = component(parts[2])
-    const a = alphaOf(parts[3])
-
-    if (!lightness || !axisA || !axisB || a === null) {
-      return null
-    }
-
-    const l = clamp(lightness.percent ? lightness.value / 100 : lightness.value, 0, 1)
-    const av = axisA.percent ? (axisA.value / 100) * 0.4 : axisA.value
-    const bv = axisB.percent ? (axisB.value / 100) * 0.4 : axisB.value
-
-    return { ...oklabToSrgb(l, av, bv), a }
   }
 
   return null
@@ -469,142 +489,149 @@ export function scrimAlpha(request: ContrastRequest, scrim: Rgb, target: number)
   return null
 }
 
-/**
- * The smallest change that clears the target: no change at all when the bar already reads, the
- * ink switch when that moves fewer pixels, the scrim otherwise. A plan that cannot clear the target
- * says so (`met: false`) rather than pretending: the caller reports it, the bar does not lie.
- */
-export function planContrast(request: ContrastRequest): ContrastPlan {
-  const rawTarget = request.target ?? CONTRAST_TARGET
-  const target = Number.isFinite(rawTarget) && rawTarget > 0 ? rawTarget : CONTRAST_TARGET
-  const resting = normaliseOpacity(request.opacity, 1)
-  const backdrops = request.backdrops
-  const unchanged: ContrastPlan = {
-    kind: 'none',
-    ink: request.ink,
-    scrim: null,
-    alpha: 0,
-    opacity: resting,
-    worst: backdrops.length === 0 ? 0 : worstRatio({ ...request, opacity: resting }, request.ink, null, 0),
-    met: backdrops.length > 0,
-    cost: 0
-  }
+/** The surface as painted at one opacity step, and what that costs against the resting bar. */
+interface OpacityStep {
+  readonly surface: ContrastRequest
+  readonly opacity: number
+  readonly before: readonly Rgb[]
+  readonly opacityCost: number
+}
 
-  if (backdrops.length === 0 || unchanged.worst >= target) {
-    return unchanged
-  }
-
-  const candidates: ContrastPlan[] = []
-
-  // A surface that stays translucent cannot reach the floor over some backdrops at all: at 0.95 the
-  // art still holds 5% of every pixel the bar paints, which caps the ratio. Painting it opaque is the
-  // one change that removes the cap, so it is offered as a step of its own, and only used when the
-  // smaller steps fall short.
-  const base = backdrops.map(art => painted(art, request.fill, null, 0))
-  const inks: Rgb[] = [request.ink]
+function complementaryInks(ink: Rgb): Rgb[] {
+  const inks: Rgb[] = [ink]
 
   for (const candidate of [WHITE, NEAR_BLACK]) {
-    if (!inks.some(ink => sameRgb(ink, candidate))) {
+    if (!inks.some(existing => sameRgb(existing, candidate))) {
       inks.push(candidate)
     }
   }
 
-  const scrims: Rgb[] = []
-  const seenScrims = new Set<string>()
+  return inks
+}
 
-  for (const scrim of request.scrims) {
+function dedupeScrims(scrims: readonly Rgb[]): Rgb[] {
+  const unique: Rgb[] = []
+  const seen = new Set<string>()
+
+  for (const scrim of scrims) {
     const key = rgbKey(scrim)
 
-    if (!seenScrims.has(key)) {
-      seenScrims.add(key)
-      scrims.push(scrim)
+    if (!seen.has(key)) {
+      seen.add(key)
+      unique.push(scrim)
     }
   }
 
-  for (const opacity of resting < 1 ? [resting, 1] : [resting]) {
-    const surface = { ...request, opacity }
-    const opacityCost = meanDistance(
+  return unique
+}
+
+function inkCandidate(
+  request: ContrastRequest,
+  step: OpacityStep,
+  ink: Rgb,
+  target: number
+): ContrastPlan | null {
+  const worst = worstRatio(step.surface, ink, null, 0)
+
+  if (worst < target) {
+    return null
+  }
+
+  const inkCost = meanDistance(
+    request.backdrops.map(
+      (art, index) =>
+        [shown(request.ink, art, step.opacity), shown(ink, art, step.opacity)] as const
+    )
+  )
+
+  return {
+    kind: sameRgb(ink, request.ink) ? 'none' : 'ink',
+    ink,
+    scrim: null,
+    alpha: 0,
+    opacity: step.opacity,
+    worst,
+    met: true,
+    cost: step.opacityCost + inkCost
+  }
+}
+
+function scrimCandidate(
+  request: ContrastRequest,
+  step: OpacityStep,
+  scrim: Rgb,
+  target: number
+): ContrastPlan | null {
+  const alpha = scrimAlpha(step.surface, scrim, target)
+
+  if (alpha === null) {
+    return null
+  }
+
+  const scrimCost = meanDistance(
+    request.backdrops.map(
+      (art, index) =>
+        [
+          step.before[index],
+          shown(painted(art, request.fill, scrim, alpha), art, step.opacity)
+        ] as const
+    )
+  )
+
+  return {
+    kind: 'scrim',
+    ink: request.ink,
+    scrim,
+    alpha,
+    opacity: step.opacity,
+    worst: worstRatio(step.surface, request.ink, scrim, alpha),
+    met: true,
+    cost: step.opacityCost + scrimCost
+  }
+}
+
+function opacityStep(
+  request: ContrastRequest,
+  resting: number,
+  opacity: number
+): OpacityStep {
+  const base = request.backdrops.map(art => painted(art, request.fill, null, 0))
+  const opacityCost = meanDistance(
+    request.backdrops.map(
+      (art, index) => [shown(base[index], art, resting), shown(base[index], art, opacity)] as const
+    )
+  )
+  const before = request.backdrops.map((art, index) => shown(base[index], art, opacity))
+
+  return { surface: { ...request, opacity }, opacity, before, opacityCost }
+}
+
+function unattainablePlan(
+  request: ContrastRequest,
+  backdrops: readonly Rgb[],
+  resting: number
+): ContrastPlan {
+  const best = [WHITE, NEAR_BLACK]
+    .map(ink => ({ ink, worst: worstRatio({ ...request, opacity: resting }, ink, null, 0) }))
+    .sort((a, b) => b.worst - a.worst)[0]
+
+  return {
+    kind: 'ink',
+    ink: best.ink,
+    scrim: null,
+    alpha: 0,
+    opacity: resting,
+    worst: best.worst,
+    met: false,
+    cost: meanDistance(
       backdrops.map(
-        (art, index) => [shown(base[index], art, resting), shown(base[index], art, opacity)] as const
+        art => [shown(request.ink, art, resting), shown(best.ink, art, resting)] as const
       )
     )
-    const before = backdrops.map((art, index) => shown(base[index], art, opacity))
-
-    for (const ink of inks) {
-      const worst = worstRatio(surface, ink, null, 0)
-
-      if (worst >= target) {
-        candidates.push({
-          kind: sameRgb(ink, request.ink) ? 'none' : 'ink',
-          ink,
-          scrim: null,
-          alpha: 0,
-          opacity,
-          worst,
-          met: true,
-          cost:
-            opacityCost +
-            meanDistance(
-              backdrops.map(
-                (art, index) => [shown(request.ink, art, opacity), shown(ink, art, opacity)] as const
-              )
-            )
-        })
-      }
-    }
-
-    for (const scrim of scrims) {
-      const alpha = scrimAlpha(surface, scrim, target)
-
-      if (alpha === null) {
-        continue
-      }
-
-      candidates.push({
-        kind: 'scrim',
-        ink: request.ink,
-        scrim,
-        alpha,
-        opacity,
-        worst: worstRatio(surface, request.ink, scrim, alpha),
-        met: true,
-        cost:
-          opacityCost +
-          meanDistance(
-            backdrops.map(
-              (art, index) =>
-                [
-                  before[index],
-                  shown(painted(art, request.fill, scrim, alpha), art, opacity)
-                ] as const
-            )
-          )
-      })
-    }
   }
+}
 
-  if (candidates.length === 0) {
-    // Nothing cleared the target: hand back the least-bad option and say it did not.
-    const best = [WHITE, NEAR_BLACK]
-      .map(ink => ({ ink, worst: worstRatio({ ...request, opacity: resting }, ink, null, 0) }))
-      .sort((a, b) => b.worst - a.worst)[0]
-
-    return {
-      kind: 'ink',
-      ink: best.ink,
-      scrim: null,
-      alpha: 0,
-      opacity: resting,
-      worst: best.worst,
-      met: false,
-      cost: meanDistance(
-        backdrops.map(
-          art => [shown(request.ink, art, resting), shown(best.ink, art, resting)] as const
-        )
-      )
-    }
-  }
-
+function cheapest(candidates: readonly ContrastPlan[]): ContrastPlan {
   let chosen = candidates[0]
 
   for (const candidate of candidates.slice(1)) {
@@ -614,4 +641,71 @@ export function planContrast(request: ContrastRequest): ContrastPlan {
   }
 
   return chosen
+}
+
+function unchangedPlan(request: ContrastRequest, resting: number): ContrastPlan {
+  const backdrops = request.backdrops
+
+  return {
+    kind: 'none',
+    ink: request.ink,
+    scrim: null,
+    alpha: 0,
+    opacity: resting,
+    worst: backdrops.length === 0 ? 0 : worstRatio({ ...request, opacity: resting }, request.ink, null, 0),
+    met: backdrops.length > 0,
+    cost: 0
+  }
+}
+
+/** The target the request asks for, falling back to the WCAG floor on a non-positive value. */
+function targetOf(request: ContrastRequest): number {
+  const raw = request.target ?? CONTRAST_TARGET
+
+  return Number.isFinite(raw) && raw > 0 ? raw : CONTRAST_TARGET
+}
+
+/**
+ * The smallest change that clears the target: no change at all when the bar already reads, the
+ * ink switch when that moves fewer pixels, the scrim otherwise. A plan that cannot clear the target
+ * says so (`met: false`) rather than pretending: the caller reports it, the bar does not lie.
+ */
+export function planContrast(request: ContrastRequest): ContrastPlan {
+  const target = targetOf(request)
+  const resting = normaliseOpacity(request.opacity, 1)
+  const unchanged = unchangedPlan(request, resting)
+
+  if (request.backdrops.length === 0 || unchanged.worst >= target) {
+    return unchanged
+  }
+
+  const candidates: ContrastPlan[] = []
+  const inks = complementaryInks(request.ink)
+  const scrims = dedupeScrims(request.scrims)
+
+  // A surface that stays translucent cannot reach the floor over some backdrops at all: at 0.95 the
+  // art still holds 5% of every pixel the bar paints, which caps the ratio. Painting it opaque is the
+  // one change that removes the cap, so it is offered as a step of its own, and only used when the
+  // smaller steps fall short.
+  for (const opacity of resting < 1 ? [resting, 1] : [resting]) {
+    const step = opacityStep(request, resting, opacity)
+
+    for (const ink of inks) {
+      const candidate = inkCandidate(request, step, ink, target)
+
+      if (candidate) {
+        candidates.push(candidate)
+      }
+    }
+
+    for (const scrim of scrims) {
+      const candidate = scrimCandidate(request, step, scrim, target)
+
+      if (candidate) {
+        candidates.push(candidate)
+      }
+    }
+  }
+
+  return candidates.length === 0 ? unattainablePlan(request, request.backdrops, resting) : cheapest(candidates)
 }
