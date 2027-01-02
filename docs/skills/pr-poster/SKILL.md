@@ -1,10 +1,15 @@
 # The poster on every pull request
 
-One picture per pull request, attached in `## Infographic`. Its job: a person who never opens the diff
+One picture per pull request, referenced from `## Infographic`. Its job: a person who never opens the diff
 sees what changed, in five seconds.
 
-The poster is not evidence. Real screenshots stay in `## Screenshots`, and the poster never
-claims anything the screenshots or the tests do not back.
+The poster is not evidence. Real screenshots stay in `## Screenshots`, and the poster never claims
+anything the screenshots or the tests do not back.
+
+**This file is the single source of truth.** The saved Gemini style `PR Infographic`
+(`@prinfographic`, https://gemini.google.com/library/styles/7ba2d971-fdd3-45de-86a1-f34f20dd034e) and
+the request text beside this file in `gemini-style-prompt.md` both follow it. When the two disagree,
+this file is right and they are wrong.
 
 ## When this applies
 
@@ -17,9 +22,9 @@ poster; its subject is the state that changed, not a fake screen.
 2. Who is unaffected.
 3. One state that can be compared: before, then after.
 
-All three come from this pull request's own diff and tests, and they are already in the body
-before anything is drawn. A number is used only when the number means something to a reader who
-does not read code. Line counts are not impact.
+All three come from this pull request's own diff and tests, and they are already in the body before
+anything is drawn. A number is used only when the number means something to a reader who does not
+read code. Line counts are not impact.
 
 ## Step 2: the brief, three lines
 
@@ -27,52 +32,79 @@ does not read code. Line counts are not impact.
 - **Scene:** one object or place that can be drawn: a gate, a lamp, an engine, a frame, a door.
 - **State:** what differs between the two panels.
 
-## Step 3: the rules
+## Step 3: the style, exactly
 
-- Title in a bold serif, set in one fixed size across posters, sentence case, at most two lines. Keep it
-  large and close to the left edge, following the measured title bounds below. Name the human
-  consequence, never a file or function.
-- Use finely grained warm paper for the background, not a flat fill. Give drawn objects visible depth
-  with soft gradients and gentle shadows, not flat line art.
-- Keep the palette to paper `#f2ece1`, ink `#2b2b28`, and one strong terracotta accent `#b4593a`.
-  Other tones may appear as muted shading, but no second vivid accent is allowed.
-- One drawn scene carrying exactly one visual metaphor per poster, not a box holding text.
-- Before and after must differ in one glance: same crop, same position, same framing, exactly one
-  thing different between the panels.
-- Base art is 1024x1024. Two-panel posters carry `BEFORE` and `NOW` beneath their respective panels.
-- Text is limited to the title, those two required panel labels, and words that belong to the metaphor
-  itself (for example, a version tag). No wordmark, numeric line, PR number, or SHA in the image.
+**Palette.** Paper `#F2ECE1`, ink `#2B2B28`, one muted terracotta accent `#B4593A`, and `#8C6747` for
+muted shading. No second vivid colour, no gradient, no glow, no neon.
 
-## Reference output
+**Font.** DejaVu Serif for the title and for the two labels.
 
-A conformance render must be generated from the written skill and test-specific scene brief only; do
-not supply a visual reference image to the generator. Compare the finished output against the
-measured target below. Position measurements must be within 2 px, and line thickness within 1 px;
-paper grain and soft dimensional shading must also be present. A flat, line-art render fails even
-when its coordinates match. If it fails, revise the written instructions before treating the spec as
-conformant.
+**Medium.** Hand-inked vintage editorial engraving, risograph-flavoured: fine ink cross-hatching,
+woodcut shading, visible warm paper grain, soft and thin warm shadows. Not a photograph, not a 3D
+render, not glossy, not flat sterile vector clipart.
 
-The target measurements use zero-based coordinates from the top-left. Box widths and heights use
-half-open bounds. Ink bounds use pixels whose RGB channels are all below 95.
+**Composition, top to bottom.**
 
-- Finished canvas: 1024 x 1102 px. The existing 1024 x 1024 rule is the base art before the existing 78 px label band.
-- Title: bold serif, one fixed size for every poster, 98 px cap height (capital `T` bounds x=52..137, y=63..160). Sentence case, at most two lines. Visible baseline rows: y=161 and y=294. Overall title ink bounds x=52..981, giving 52 px left and 42 px right margins; line 1 bounds x=52..976, y=58..184; line 2 bounds x=55..981, y=185..322.
-- Visible panel bounds: left x=25, y=364, w=471, h=623; right x=529, y=364, w=469, h=623. Keep the existing identical-crop rule for the before/after content.
-- Center divider: 2 px dark core at x=511..512, y=364..986.
-- `BEFORE` and `NOW` label baselines: y=1074; centers x=256 and x=768.
-These measurements define the target; keep them unchanged unless verified evidence shows the written spec is wrong.
-## Labels under the panels
+1. **Paper first.** The canvas is textured cream paper, and the artwork sits on the paper. Keep a
+   paper margin of 40 to 60 px on the left, the right and the bottom, so the panels never bleed to
+   the canvas edge.
+2. **Title.** One claim, at most 8 human words, bold DejaVu Serif, two lines, centred,
+   filling about the top quarter of the canvas. Name the human consequence, never a file or function.
+   Leave clear paper above it: 40 to 60 px of empty paper between the top edge of the canvas and the
+   first line of type, the same measure as the side margins. The title sits on the paper, it does not
+   hug the top edge, and it never gets pushed up to make room for a taller panel.
+3. **Two panels.** Two equal side-by-side panels with identical crop, perspective, framing and
+   objects, differing in exactly one meaningful state. Each panel holds one or two small drawn
+   objects on a plain paper field, with generous empty space around them; the objects do not fill the
+   panel.
+4. **One rule.** A single thin vertical ink rule separates the panels. It starts below the title and
+   stops at the bottom edge of the panels; it never touches the title and never crosses the paper
+   margin. It is a hairline, not a gutter.
+5. **Accent once.** The terracotta appears exactly once, small, and on the panel that changed: a sun,
+   a corner, a wheel, a lamp shade, a clip.
+6. **Labels.** `BEFORE` and `NOW` beneath their own panel, all capitals, letterspaced serif, the same
+   ink as the title, inside a 78 px bottom band. Final canvas 1024 x 1102.
 
-Every two-panel poster carries `BEFORE` and `NOW`, one under each half, in the bottom margin. Never
-on top of a panel, never inside it.
+**One metaphor per poster.** Ground the scene in one concrete physical object or place: a desk, a
+frame, a gate, a lamp, an engine, a doorway. One visual metaphor, not a box holding text.
 
-- All capitals, letterspaced, serif, the same ink as the title.
-- The cheap way, and the one used today: do not re-render the picture. Append 78 px of paper to the
-  bottom of the canvas, sampled from a corner pixel, then draw the two labels centred on each half
-  (x at 25% and 75% of the width).
-- The file ends up 1024x1102 instead of 1024x1024. That is expected and accepted.
-- A poster that is not a before/after pair carries no labels; it holds one comparable state inside
-  the picture instead.
+## Sync: when the spec changes
+
+The style exists in two places that a person can edit, so they drift unless the order is fixed. When
+a rule changes, run these four steps in this order and do not skip ahead:
+
+1. Update this file. It is the source of truth; nothing else may lead.
+2. Update `gemini-style-prompt.md` so it still asks for exactly what this file specifies.
+3. Update the saved style `PR Infographic` in the Gemini library, so its guidelines, palette, font and
+   reference posters say the same thing.
+4. Only then draw. Every poster made between step 1 and step 3 is drawn against a stale style.
+
+How to check the three are in step: put a fresh render next to the nine reference posters in the
+saved style. Compare the paper margin, the empty space above the title, the title size and centring,
+the divider (thin, partial, starting below the title), the amount of empty paper around the objects,
+and the single small terracotta accent. A difference in any of those means the style and this file
+have drifted, not that the render is unlucky.
+
+## Step 4: forbidden
+
+- PR numbers, commit SHAs, badges, verdict stamps, risk meters, wordmarks, file lists, tables, scores.
+- File names, function names, line counts, test counts.
+- Arrows, crosses, ticks, extra captions, callouts, or any word inside a panel.
+- Gradients, glow, neon, glossy 3D rendering, flat sterile vector clipart, bright multi-colour palettes.
+- Copying a literal subject, prop or wording from the reference posters. A poster that could go on
+  another pull request unchanged is a template: reject it.
+
+## Step 5: one render and one composition pass
+
+Ask Gemini in the `Pembuatan Infografis PR` task, in Task mode, with the text in
+`gemini-style-prompt.md`, filled in with this pull request's claim, scene and state. That task carries
+the saved style `@prinfographic` and the house feedback, so it is the only place a poster is drawn.
+
+The generator draws the scene and the title; it is not trusted to place the band, the divider or the
+margins. After the render, measure the output against the three measures Step 3 fixes: the 40 to 60 px
+paper margin, the thin divider that starts below the title and stops at the panel bottom, and the
+78 px label band on a 1024 x 1102 canvas. If any of them is off, compose the missing parts
+yourself:
 
 ```python
 from PIL import Image, ImageDraw, ImageFont
@@ -108,68 +140,51 @@ for label, cx in zip(LABELS, (w * 0.25, w * 0.75)):
 canvas.save(OUT)
 ```
 
-## Step 4: forbidden
+One render is the rule. At most one retry, and only when the brief was wrong, not when the generator
+drifted.
 
-PR number, SHA, badges, risk meters, file lists, function names, line counts, empty boxes holding
-two or three words, and one template reused for every pull request.
+## Step 6: QC before committing
 
-## Step 5: one scene render and one composition pass
-
-Generate one scene-only artwork for this PR. The generator is not the layout engine: do not ask it to
-place the title, labels, divider, panel coordinates, or final canvas. Any lettering it creates is
-never used. After the render, crop the left and right scene areas using the same source dimensions,
-then place them in the measured panel boxes without changing their framing. Use the numeric geometry
-in this skill to compose the 1024 x 1102 output and draw the title, divider, and labels separately.
-
-For a conformance render, build the image from the written skill and a test-specific scene brief
-only. Do not supply a visual reference image to the generator. Measure the composed output against
-the target geometry above. Keep the composition rules and coordinates unchanged unless measurements
-prove the written spec is wrong; do not adjust coordinates to excuse model drift.
-
-Check the title and both labels from pixel crops. If any text is broken, report it and do not use the
-image. One render is the rule; at most one retry is allowed only when the scene brief was wrong, not
-when the generator drifted.
-
-## Scene prompt example
-
-Use this as a starting point for scene artwork only. Replace the scene description with one that
-explains the PR's own change. Do not ask the generator to render any text or layout.
-
-```
-Textured editorial artwork for two side-by-side poster panels. Fine paper grain, softly shaded
-objects, gentle gradients and shadows, with a hand-printed feel. Keep warm paper and dark ink tones
-with one vivid terracotta accent. Show the same simple scene in both panels with identical framing
-and lighting. Change exactly one meaningful detail between left and right. No text, letters, logos,
-badges, numbers, borders, or layout marks. Do not draw a title, labels, divider, margins, or frame.
-```
-
-The #63 poster established this textured, softly shaded style. Compare only after generation. Keep
-any lettering and layout from the generator out of the final poster.
-
-## Step 6: QC before attaching
-
-Six questions, every answer yes.
+Seven questions, every answer yes.
 
 1. Can I say what changed after five seconds?
 2. Is there a drawn object or scene, rather than a box of text?
-3. Is there one comparable state, before and after?
-4. Zero PR numbers, SHAs, badges, risk meters, file lists?
-5. Zero function names and file names?
-6. Could this poster go on another pull request unchanged? If yes, it is a template: reject it.
+3. Is there one comparable state, before and after, differing in exactly one thing?
+4. Is there a cream paper margin on the left, the right and the bottom, or did the panels bleed to the edge?
+5. Is the divider a thin rule that starts below the title and stops at the panel bottom?
+6. Is the title two centred serif lines in the top quarter, with clear paper above it and not touching the top edge?
+7. Zero PR numbers, SHAs, badges, wordmarks, file names, function names, line counts, arrows, extra captions?
 
 ## Where it goes
 
-Upload exactly one poster as an image attachment in the GitHub PR body. Link the returned attachment URL under `## Infographic`, then put exactly one line below it:
+Upload exactly one poster per pull request as a GitHub attachment, and never commit it. The poster is
+evidence for one body, not a repository artifact.
+
+1. Open the pull request's comment box and paste the PNG into it; dragging the file in works too.
+   GitHub uploads it and inserts the markdown for you. The description editor's attach control opens a
+   native file dialog instead, so the comment box is the surface that works from a browser.
+2. Copy the `https://github.com/user-attachments/assets/<uuid>` URL out of the markdown GitHub inserted.
+   Do not post the comment: the upload has already happened. Clear the box and leave.
+3. Put that markdown under `## Infographic`, with exactly one line below it:
 
 ```
-digambar untuk head `<short sha of the PR head>`
+![the claim](https://github.com/user-attachments/assets/<uuid>)
+digambar untuk head <full head sha>
 ```
 
-The line must match the PR head for which the poster was drawn. If later commits change the head, update the line only if the poster still depicts that head; otherwise redraw and attach a conforming poster. The poster stays out of git history; do not add a copy in the repository.
+Never commit the poster, never put it under `docs/`, and never point the body at a
+`raw.githubusercontent.com` URL. An attachment URL keeps working when the branch moves; a committed
+binary stays in the repository history for good.
+
+The stamp line names the head the poster was drawn for. If a later commit changes the head, update that
+line only while the poster still depicts that head; otherwise draw it again and attach the new image.
 
 ## File size
 
-Keep the attached poster at the measured 1024 x 1102 resolution. Check the image after upload to confirm it renders clearly and its dimensions remain intact. Do not lower the resolution or switch to JPEG; the picture has to look the same.
+Keep the committed poster at 1024 x 1102 and at or under 512000 bytes as a PNG. Check the image after
+it is committed to confirm it renders clearly and its dimensions remain intact. Do not lower the
+resolution or switch to JPEG; the picture has to look the same. When a render comes back smaller than
+1024 wide, scale it up to 1024 x 1102 before committing rather than committing it short.
 
 ## Limits
 
@@ -177,4 +192,6 @@ Image generation is metered. One pull request, one render; a second render is a 
 When the quota runs out, report which pull requests are still waiting instead of drawing something
 weaker.
 
-Background: `docs/engineering/pr-infographic-spec.md` and `docs/engineering/pr-infographic-reference.md`.
+Background: `docs/engineering/pr-infographic-spec.md` and
+`docs/engineering/pr-infographic-reference.md` are archives of how this was researched. They are not a
+second specification.
