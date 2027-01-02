@@ -11,6 +11,10 @@ name: PR screenshots
 #
 #   gh workflow run pr-screenshots.yml -f pr=114 -f ref=3c05a76b9e51
 #
+# The screenshot tooling is checked out from this workflow's own commit into
+# .pr-screenshots-tools, so an older pull request head does not need to carry
+# scripts/ci/pr_screenshots.mjs or the OpenAI stub to be photographed.
+#
 # The browser harness that already ships with the repo
 # (apps/desktop/scripts/smoke-browser-host.mjs) runs first and its result stays
 # in the log; the capture step is scripts/ci/pr_screenshots.mjs.
@@ -56,13 +60,30 @@ jobs:
 
       - name: Name the run by the commit it captures
         id: head
+        env:
+          PR_NUMBER: ${{ inputs.pr }}
         run: |
           set -euo pipefail
-          sha=$(git rev-parse HEAD)
+          if ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::pr must be a positive pull request number, got: $PR_NUMBER"
+            exit 1
+          fi
+          sha=$(git rev-parse --verify HEAD)
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "short=${sha:0:8}" >> "$GITHUB_OUTPUT"
-          echo "name=pr${{ inputs.pr }}-${sha:0:8}" >> "$GITHUB_OUTPUT"
-          echo "head $sha (${sha:0:8}) for PR ${{ inputs.pr }}: $(git log -1 --pretty=%s)"
+          echo "name=pr${PR_NUMBER}-${sha:0:8}" >> "$GITHUB_OUTPUT"
+          echo "head $sha (${sha:0:8}) for PR $PR_NUMBER: $(git log -1 --pretty=%s)"
+
+      - name: Check out the screenshot tooling from this workflow's commit
+        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: .pr-screenshots-tools
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/openai_stub.mjs
+            scripts/ci/pr_screenshots.mjs
+          sparse-checkout-cone-mode: false
 
       - name: Prepare the locked toolchain
         id: pm
@@ -78,75 +99,27 @@ jobs:
           command: just js-install
 
       - name: Start a local OpenAI-compatible stub
+        env:
+          STUB_PORT: '8971'
         run: |
           set -euo pipefail
-          cat > "$RUNNER_TEMP/openai-stub.mjs" <<'STUB'
-          // A deterministic, offline stand-in for an inference provider: it answers
-          // /v1/models and streams one fixed chat completion, so the app's chat runs
-          // in the screenshot without a network call, a key or a rate limit.
-          import http from 'node:http'
-
-          const PORT = Number(process.env.STUB_PORT || 8971)
-          const REPLY = 'Hello from the local stub. This reply comes from the app running on the runner.'
-
-          const send = (res, code, body) => {
-            res.writeHead(code, { 'content-type': 'application/json' })
-            res.end(JSON.stringify(body))
-          }
-
-          const server = http.createServer((req, res) => {
-            const url = req.url || '/'
-            if (req.method === 'GET' && url.startsWith('/v1/models')) {
-              return send(res, 200, { object: 'list', data: [{ id: 'mock-model', object: 'model', owned_by: 'local-stub' }] })
-            }
-            if (req.method === 'POST' && url.startsWith('/v1/chat/completions')) {
-              let raw = ''
-              req.on('data', (chunk) => { raw += chunk })
-              req.on('end', () => {
-                let stream = false
-                try { stream = JSON.parse(raw || '{}').stream === true } catch { stream = false }
-                const id = `chatcmpl-stub-${Date.now()}`
-                if (!stream) {
-                  return send(res, 200, {
-                    id,
-                    object: 'chat.completion',
-                    created: Math.floor(Date.now() / 1000),
-                    model: 'mock-model',
-                    choices: [{ index: 0, message: { role: 'assistant', content: REPLY }, finish_reason: 'stop' }],
-                    usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 }
-                  })
-                }
-                res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
-                const chunk = (delta, finish) => res.write(`data: ${JSON.stringify({
-                  id,
-                  object: 'chat.completion.chunk',
-                  created: Math.floor(Date.now() / 1000),
-                  model: 'mock-model',
-                  choices: [{ index: 0, delta, finish_reason: finish }]
-                })}\n\n`)
-                chunk({ role: 'assistant', content: '' }, null)
-                for (const piece of REPLY.match(/.{1,24}/g) || []) chunk({ content: piece }, null)
-                chunk({}, 'stop')
-                res.write('data: [DONE]\n\n')
-                res.end()
-              })
-              return
-            }
-            if (req.method === 'GET' && url.startsWith('/v1/')) {
-              return send(res, 200, { object: 'list', data: [] })
-            }
-            send(res, 404, { error: { message: `no stub route for ${req.method} ${url}` } })
-          })
-
-          server.listen(PORT, '127.0.0.1', () => console.log(`stub listening on http://127.0.0.1:${PORT}`))
-          STUB
-          nohup node "$RUNNER_TEMP/openai-stub.mjs" > "$RUNNER_TEMP/openai-stub.log" 2>&1 &
+          node "$GITHUB_WORKSPACE/.pr-screenshots-tools/scripts/ci/openai_stub.mjs" \
+            > "$RUNNER_TEMP/openai-stub.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/openai-stub.pid"
+          ready=0
           for i in $(seq 1 30); do
-            if curl -sf http://127.0.0.1:8971/v1/models > /dev/null; then break; fi
+            if curl -sf --max-time 2 http://127.0.0.1:8971/v1/models > /dev/null; then
+              ready=1
+              break
+            fi
             sleep 1
           done
-          curl -s http://127.0.0.1:8971/v1/models
+          if [ "$ready" != "1" ]; then
+            echo "::error::the local OpenAI stub never answered"
+            tail -80 "$RUNNER_TEMP/openai-stub.log" || true
+            exit 1
+          fi
+          curl -s --max-time 5 http://127.0.0.1:8971/v1/models
 
       - name: Build the webapp bundle
         env:
@@ -160,57 +133,100 @@ jobs:
           test -f apps/desktop/dist-webapp/index.html
 
       - name: Start the gateway that serves the webapp
+        env:
+          VENV: ${{ steps.pm.outputs.venv }}
         run: |
           set -euo pipefail
-          HERMES="${{ steps.pm.outputs.venv }}/bin/hermes"
+          HERMES="$VENV/bin/hermes"
           if [ ! -x "$HERMES" ]; then HERMES=$(command -v hermes || true); fi
           test -n "$HERMES" || { echo "::error::no hermes entry point"; exit 1; }
-          # The webapp mount is off by default (webapp.enabled: false). Turn it on
-          # in the profile the gateway reads, then start the gateway.
-          "${{ steps.pm.outputs.venv }}/bin/python" - <<'PYCFG'
+          PYTHON="$VENV/bin/python"
+          if [ ! -x "$PYTHON" ]; then PYTHON=$(command -v python3 || true); fi
+          test -n "$PYTHON" || { echo "::error::no Python entry point for config.yaml"; exit 1; }
+          # The webapp mount is off by default (webapp.enabled: false). Use a
+          # fresh, throwaway Hermes home for this run, turn the mount on there
+          # and point the app at the stub on loopback.
+          export HERMES_HOME="$RUNNER_TEMP/hermes-home"
+          mkdir -p "$HERMES_HOME"
+          "$PYTHON" - <<'PYCFG'
           import os
           import pathlib
 
           import yaml
 
-          home = pathlib.Path(os.environ.get("HERMES_HOME") or (pathlib.Path.home() / ".hermes"))
+          home = pathlib.Path(os.environ["HERMES_HOME"])
           home.mkdir(parents=True, exist_ok=True)
           path = home / "config.yaml"
-          config = yaml.safe_load(path.read_text()) if path.exists() else {}
-          config = config or {}
-          webapp = config.setdefault("webapp", {})
+          config = yaml.safe_load(path.read_text(encoding="utf-8")) if path.exists() else {}
+          if config is None:
+              config = {}
+          if not isinstance(config, dict):
+              raise SystemExit(f"{path} must contain a YAML mapping")
+
+          def section(name):
+              value = config.get(name)
+              if value is None:
+                  value = {}
+              if not isinstance(value, dict):
+                  raise SystemExit(f"{path}: {name} must be a YAML mapping")
+              config[name] = value
+              return value
+
+          webapp = section("webapp")
           webapp["enabled"] = True
-          webapp.setdefault("host", "127.0.0.1")
-          webapp.setdefault("port", 9120)
-          # Point the app at the local stub: config.yaml is the source of truth for
-          # endpoint URLs, and a bare `custom` provider reads base_url from here.
-          model = config.setdefault("model", {})
+          webapp["host"] = "127.0.0.1"
+          webapp["port"] = 9120
+
+          model = section("model")
           model["default"] = "mock-model"
           model["provider"] = "custom"
           model["base_url"] = "http://127.0.0.1:8971/v1"
           model.setdefault("context_length", 64000)
-          config["custom_providers"] = [
-              entry for entry in (config.get("custom_providers") or [])
-              if (entry or {}).get("name") != "Mock"
-          ] + [{"name": "Mock", "base_url": "http://127.0.0.1:8971/v1", "key_env": "OPENAI_API_KEY"}]
-          config["onboarding"] = {**(config.get("onboarding") or {}), "run": False}
-          config["approvals"] = {**(config.get("approvals") or {}), "mode": "off"}
-          path.write_text(yaml.safe_dump(config, sort_keys=False))
+
+          providers = config.get("custom_providers")
+          if providers is None:
+              providers = []
+          if not isinstance(providers, list):
+              raise SystemExit(f"{path}: custom_providers must be a list")
+          providers = [
+              entry for entry in providers
+              if not (isinstance(entry, dict) and entry.get("name") == "Mock")
+          ]
+          providers.append({
+              "name": "Mock",
+              "base_url": "http://127.0.0.1:8971/v1",
+              "key_env": "OPENAI_API_KEY",
+          })
+          config["custom_providers"] = providers
+
+          section("onboarding")["run"] = False
+          section("approvals")["mode"] = "off"
+          path.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
           print("webapp.enabled =", webapp["enabled"], "in", path)
           PYCFG
           export OPENAI_API_KEY="${OPENAI_API_KEY:-local-stub}"
-          nohup "$HERMES" serve > "$RUNNER_TEMP/gateway.log" 2>&1 &
-          echo $! > "$RUNNER_TEMP/gateway.pid"
+          "$HERMES" serve > "$RUNNER_TEMP/gateway.log" 2>&1 &
+          gateway_pid=$!
+          echo "$gateway_pid" > "$RUNNER_TEMP/gateway.pid"
+          ready=0
+          code=none
           for i in $(seq 1 90); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9120/webapp/ || true)
+            if ! kill -0 "$gateway_pid" 2>/dev/null; then
+              echo "::error::the gateway exited before serving the webapp"
+              tail -80 "$RUNNER_TEMP/gateway.log" || true
+              exit 1
+            fi
+            code=$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:9120/webapp/ || true)
             echo "gateway probe $i: $code"
-            if [ "$code" = "302" ] || [ "$code" = "200" ]; then break; fi
+            if [ "$code" = "302" ] || [ "$code" = "200" ]; then
+              ready=1
+              break
+            fi
             sleep 2
           done
-          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9120/webapp/ || true)
-          if [ "$code" != "302" ] && [ "$code" != "200" ]; then
+          if [ "$ready" != "1" ]; then
             echo "::error::gateway never served the webapp (last code $code)"
-            tail -60 "$RUNNER_TEMP/gateway.log" || true
+            tail -80 "$RUNNER_TEMP/gateway.log" || true
             exit 1
           fi
 
@@ -226,9 +242,31 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "shots/$SHOTS_NAME"
-          args=(--url http://127.0.0.1:9120/webapp/ --out "shots/$SHOTS_NAME" --prefix "${SHOTS_NAME}-" --settle "$INPUT_SETTLE")
-          if [ -n "$INPUT_CASES" ]; then args+=(--cases "$INPUT_CASES"); fi
-          node scripts/ci/pr_screenshots.mjs "${args[@]}"
+          args=(--url http://127.0.0.1:9120/webapp/ --out "shots/$SHOTS_NAME" --prefix "${SHOTS_NAME}-")
+          if [ -n "$INPUT_SETTLE" ]; then args+=(--settle "$INPUT_SETTLE"); fi
+          if [ -n "$INPUT_CASES" ]; then
+            if [ ! -f "$INPUT_CASES" ]; then
+              echo "::error::cases file not found: $INPUT_CASES"
+              exit 1
+            fi
+            args+=(--cases "$INPUT_CASES")
+          fi
+          node "$GITHUB_WORKSPACE/.pr-screenshots-tools/scripts/ci/pr_screenshots.mjs" "${args[@]}"
+
+      - name: Stop the stub and the gateway
+        if: always()
+        run: |
+          set -u
+          for name in gateway openai-stub; do
+            pidfile="$RUNNER_TEMP/$name.pid"
+            if [ ! -f "$pidfile" ]; then continue; fi
+            pid=$(cat "$pidfile")
+            if kill -0 "$pid" 2>/dev/null; then
+              kill "$pid" 2>/dev/null || true
+              sleep 1
+              kill -9 "$pid" 2>/dev/null || true
+            fi
+          done
 
       - name: Gateway log
         if: always()
@@ -236,7 +274,7 @@ jobs:
 
       - name: Upload screenshots
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screenshots-${{ steps.head.outputs.name }}
           path: shots/

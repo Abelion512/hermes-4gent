@@ -130,7 +130,9 @@ _DOCS_APP = "apps/docs/"
 _FRONTEND_FILES = {
     "scripts/desktop-update/ui.html",
     "scripts/ci/desktop_build_cache.py",
+    "scripts/ci/openai_stub.mjs",
     "scripts/ci/oxlint-check.mjs",
+    "scripts/ci/pr_screenshots.mjs",
     "scripts/vitest-worker-slots.mjs",
     "scripts/vitest-worker-slots.d.mts",
     "scripts/worker_slots.py",
