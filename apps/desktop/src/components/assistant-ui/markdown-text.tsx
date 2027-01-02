@@ -7,6 +7,7 @@ import {
   type SyntaxHighlighterProps,
   tailBoundedRemend
 } from '@assistant-ui/react-streamdown'
+import { useStore } from '@nanostores/react'
 import {
   Children,
   type ComponentProps,
@@ -20,6 +21,7 @@ import {
 } from 'react'
 import { defaultRemarkPlugins, useIsCodeFenceIncomplete } from 'streamdown'
 
+import { useSessionView } from '@/app/chat/session-view'
 import { ExpandableBlock } from '@/components/chat/expandable-block'
 import {
   MediaPlaybackAttachment,
@@ -32,6 +34,7 @@ import { chunkByLines, SyntaxHighlighter } from '@/components/chat/shiki-highlig
 import { ShowInFolder } from '@/components/chat/show-in-folder'
 import { ZoomableImage } from '@/components/chat/zoomable-image'
 import { ErrorBoundary } from '@/components/error-boundary'
+import { GlyphSpinner } from '@/components/ui/glyph-spinner'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useContributions } from '@/contrib'
 import { useMediaImage } from '@/hooks/use-media-image'
@@ -66,7 +69,10 @@ import { sessionRefFromMarkdownHref } from '@/lib/session-refs'
 import { TOOL_MEDIA_RENDERER_AREA } from '@/lib/tool-media-renderers'
 import { remarkTranscriptDirectives } from '@/lib/transcript-directives'
 import { cn } from '@/lib/utils'
+import { langStateKey, readLangState, writeLangState } from '@/openui/lang-state'
+import { OpenUiLangSurface, programCandidate, programInTranscript } from '@/openui/lang-surface'
 import { useForcedTextDirection } from '@/store/text-direction'
+import { $uiMode } from '@/store/ui-mode'
 
 import { ArtifactCard } from './artifact-card'
 import { CachedPluginBlock } from './cached-plugin-block'
@@ -774,11 +780,42 @@ interface MarkdownCodeBlockProps extends SyntaxHighlighterProps {
 // which stays plain while streaming and highlights once the stream ends.
 function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlockProps) {
   const streaming = useContext(MarkdownStreamingContext)
-  // Scope the pulsing glow/mask to a fence that is still open at the stream tail
-  // so closed fences drop their animated compositor layer while the rest of the
-  // reply streams; `defer` stays message-scoped so Shiki waits until settlement.
+  const uiMode = useStore($uiMode)
+  // A program in this message hands its answer to the chat that owns it.
+  const sessionId = useStore(useSessionView().$runtimeId)
+  // An ```openui fence is a program, not code: in Visual mode the chat draws it
+  // with the model's own library instead of showing its source. While the fence
+  // is still arriving it stays code, so a half-written program never flashes as
+  // a broken card.
+  const fence = (props.language ?? '').trim().toLowerCase()
+  const isProgramFence = fence === 'openui' || fence === 'openui-lang' || fence === 'oui'
+  // Scope the pulsing glow/mask to a fence that is still open at the stream tail so closed fences
+  // drop their animated compositor layer while the rest of the reply streams; `defer` stays
+  // message-scoped so Shiki waits until settlement. Read before the early returns: a hook cannot
+  // sit below them.
   const fenceIncomplete = useIsCodeFenceIncomplete()
   const fenceStreaming = streaming && fenceIncomplete
+
+  // Default mode answers in plain text and has no surface for a program. Rather
+  // than drop the block, its source is shown as plain text, so an answer written
+  // in Visual mode still reads here instead of arriving empty.
+  if (isProgramFence && uiMode !== 'visual') {
+    return (
+      <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12 }}>{props.code}</pre>
+    )
+  }
+
+  if (!streaming && isProgramFence) {
+    return (
+      <OpenUiLangSurface
+        fallback={<SyntaxHighlighter {...props} defer={streaming} />}
+        initialState={readLangState(langStateKey(sessionId, props.code))}
+        lang={props.code}
+        onStateUpdate={next => writeLangState(langStateKey(sessionId, props.code), next)}
+        sessionId={sessionId}
+      />
+    )
+  }
   const artifact = artifacts ? detectArtifact(props.language, props.code) : null
 
   if (artifact) {
@@ -836,6 +873,9 @@ function MarkdownTextSurface({
   )
 
   const isStreaming = status.type === 'running'
+  const uiMode = useStore($uiMode)
+  // A program in this message hands its answer to the chat that owns it.
+  const sessionId = useStore(useSessionView().$runtimeId)
 
   const components = useMemo(
     () =>
@@ -1017,6 +1057,56 @@ function MarkdownTextSurface({
       }) as StreamdownTextComponents,
     [boxDir, decorateText, disableArtifacts, previewOnly, relativeFileLinks, scratchpad]
   )
+
+  // Appearance -> Visual: the message itself is the program (see
+  // openui/lang-emission.ts). A message that is not a program stays prose, so
+  // old answers read the same in both modes.
+  const program = programInTranscript(text)
+  // A program still arriving: `$cups = 2` and comments before `root = Col(` are
+  // the program's own source too, and they are not a program yet, so the strict
+  // check above cannot see them. They wait behind the same mark rather than
+  // flash as markdown and turn into a card a token later.
+  const programArriving = isStreaming && !program && programCandidate(text)
+
+  if (program && uiMode !== 'visual') {
+    // A message that is only a program has no prose to keep, but it still has to
+    // read in Default mode: the program follows as plain text instead of an
+    // empty answer.
+    return (
+      <pre className={containerClassName} style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12 }}>
+        {text}
+      </pre>
+    )
+  }
+
+  if (uiMode === 'visual' && (program || programArriving)) {
+    // A program is rebuilt from the whole message on every token, so drawing it
+    // mid-stream parses half a program again and again and paints a card that
+    // grows statement by statement. Same rule a fenced program in a prose answer
+    // already follows: the card appears once the turn settles, and until then
+    // the reader gets a quiet "still coming" mark, never the source.
+    if (isStreaming) {
+      return (
+        <div className="flex items-center py-1" data-openui-waiting="">
+          <GlyphSpinner className="text-[0.75rem] text-(--ui-text-quaternary)" />
+        </div>
+      )
+    }
+
+    // No card, no panel, no frame of ours: the answer is the interface the
+    // model wrote, and the only boxes on screen are the primitives it chose.
+    return (
+      <OpenUiLangSurface
+        className={containerClassName}
+        fallback={<pre className="overflow-x-auto text-xs whitespace-pre-wrap">{text}</pre>}
+        initialState={readLangState(langStateKey(sessionId, text))}
+        lang={text}
+        onStateUpdate={next => writeLangState(langStateKey(sessionId, text), next)}
+        sessionId={sessionId}
+        streaming={isStreaming}
+      />
+    )
+  }
 
   if (text.length > MAX_MARKDOWN_CHARS) {
     return <HugeTextFallback containerClassName={containerClassName} text={text} />

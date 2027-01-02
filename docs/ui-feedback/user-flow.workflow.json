@@ -1,0 +1,262 @@
+{
+  "schema_version": 2,
+  "diagram_type": "workflow",
+  "meta": {
+    "title": "/ui feedback: from a typed judgement to a closed row",
+    "locale": "en",
+    "output": "user-flow.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "frontend": {
+          "label": "Reader surface"
+        },
+        "backend": {
+          "label": "Gateway and agent"
+        },
+        "database": {
+          "label": "state.db"
+        },
+        "security": {
+          "label": "Early exits"
+        }
+      }
+    }
+  },
+  "lanes": [
+    {
+      "id": "reader",
+      "label": "Reader · desktop and touch"
+    },
+    {
+      "id": "gw",
+      "label": "Gateway · prompt.submit"
+    },
+    {
+      "id": "store",
+      "label": "state.db"
+    },
+    {
+      "id": "lane",
+      "label": "UI work lane · agent"
+    },
+    {
+      "id": "EX",
+      "label": "Exceptions",
+      "variant": "exception"
+    }
+  ],
+  "mainPath": [
+    "discover",
+    "compose",
+    "parse",
+    "target",
+    "record",
+    "claim",
+    "close"
+  ],
+  "nodes": [
+    {
+      "id": "discover",
+      "lane": "reader",
+      "col": 0,
+      "type": "frontend",
+      "icon": "doc",
+      "label": "/ui in the command list",
+      "sublabel": "five subcommands shown"
+    },
+    {
+      "id": "compose",
+      "lane": "reader",
+      "col": 1,
+      "type": "frontend",
+      "icon": "terminal",
+      "label": "Type the judgement",
+      "sublabel": "bad gambar 3 - foto blur"
+    },
+    {
+      "id": "parse",
+      "lane": "gw",
+      "col": 2,
+      "type": "backend",
+      "icon": "filter",
+      "label": "Parse and check the tag",
+      "sublabel": "one of five, or usage line"
+    },
+    {
+      "id": "target",
+      "lane": "gw",
+      "col": 3,
+      "type": "backend",
+      "icon": "eye",
+      "label": "Resolve the target",
+      "sublabel": "reply first, else last answer"
+    },
+    {
+      "id": "record",
+      "lane": "store",
+      "col": 4,
+      "type": "database",
+      "icon": "database",
+      "label": "One row, status queued",
+      "sublabel": "ui_feedback, never a message"
+    },
+    {
+      "id": "toast",
+      "lane": "reader",
+      "col": 4,
+      "type": "frontend",
+      "icon": "bell",
+      "label": "One line back",
+      "sublabel": "feedback sent · bad/gambar · #3"
+    },
+    {
+      "id": "claim",
+      "lane": "lane",
+      "col": 4,
+      "type": "backend",
+      "icon": "bot",
+      "label": "Agent claims the row",
+      "sublabel": "in_progress, owner set"
+    },
+    {
+      "id": "close",
+      "lane": "lane",
+      "col": 5,
+      "type": "backend",
+      "icon": "sync",
+      "label": "PR merged, row closed",
+      "sublabel": "fixed, ref = PR or sha"
+    },
+    {
+      "id": "badtag",
+      "lane": "EX",
+      "col": 2,
+      "type": "security",
+      "icon": "failure",
+      "label": "Unknown tag",
+      "sublabel": "usage line, nothing written"
+    },
+    {
+      "id": "notarget",
+      "lane": "EX",
+      "col": 3,
+      "type": "security",
+      "icon": "stop",
+      "label": "Nothing to judge",
+      "sublabel": "no row written"
+    },
+    {
+      "id": "nodb",
+      "lane": "EX",
+      "col": 5,
+      "type": "security",
+      "icon": "lock",
+      "label": "state.db unavailable",
+      "sublabel": "told, nothing written"
+    }
+  ],
+  "edges": [
+    {
+      "id": "pick",
+      "from": "discover",
+      "to": "compose",
+      "label": "pick or type",
+      "variant": "emphasis"
+    },
+    {
+      "id": "send",
+      "from": "compose",
+      "to": "parse",
+      "label": "send",
+      "variant": "emphasis"
+    },
+    {
+      "id": "valid",
+      "from": "parse",
+      "to": "target",
+      "label": "tag accepted",
+      "variant": "emphasis"
+    },
+    {
+      "id": "resolved",
+      "from": "target",
+      "to": "record",
+      "label": "target resolved",
+      "variant": "emphasis"
+    },
+    {
+      "id": "confirm",
+      "from": "record",
+      "to": "toast",
+      "label": "confirm",
+      "role": "branch"
+    },
+    {
+      "id": "queued",
+      "from": "record",
+      "to": "claim",
+      "label": "row queued",
+      "variant": "emphasis"
+    },
+    {
+      "id": "merged",
+      "from": "claim",
+      "to": "close",
+      "label": "PR merged",
+      "variant": "emphasis"
+    },
+    {
+      "id": "tagfail",
+      "from": "parse",
+      "to": "badtag",
+      "label": "not a tag",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "targetfail",
+      "from": "target",
+      "to": "notarget",
+      "label": "no answer",
+      "role": "error",
+      "variant": "security"
+    },
+    {
+      "id": "dbfail",
+      "from": "record",
+      "to": "nodb",
+      "label": "no db handle",
+      "role": "error",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Target rule",
+      "items": [
+        "A reply wins: the judged answer is the message the command replies to.",
+        "Otherwise the session's last assistant answer is judged.",
+        "No answer at all: nothing is written and the reader is told."
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Row lifecycle",
+      "items": [
+        "queued to in_progress to fixed with ref, or to wontfix with a reason.",
+        "The agent that takes a row sets in_progress and its owner.",
+        "fixed only after the PR merges, with ref filled."
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Storage",
+      "items": [
+        "One row in state.db ui_feedback.",
+        "No transcript row, no model call, no network."
+      ]
+    }
+  ]
+}

@@ -5058,6 +5058,7 @@ export const en: Translations = {
       replyTargetUser: 'You',
       replyTargetAgent: 'Hermes',
       cancelReply: 'Cancel reply',
+      programExcerpt: 'Interactive view',
       dismissError: 'Dismiss error',
       responseContinuing: 'Continuing…',
       responseStopped: 'Response stopped',

@@ -109,11 +109,8 @@ describe('VoiceMenu wake-word feedback (HADESK-85)', () => {
   const baseProps = {
     autoSpeak: false,
     disabled: false,
-    onDictate: vi.fn(),
     onStartConversation: vi.fn(),
-    onToggleAutoSpeak: vi.fn(),
-    state: { voice: { active: false, enabled: true } } as never,
-    voiceStatus: 'idle' as const
+    onToggleAutoSpeak: vi.fn()
   }
 
   it('shows wake.notice inside the open menu when wake word is unavailable', async () => {

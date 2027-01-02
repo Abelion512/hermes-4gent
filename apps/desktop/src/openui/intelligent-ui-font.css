@@ -1,0 +1,16 @@
+/*
+ * Inter, the face the Intelligent UI demo draws with, self-hosted: one variable
+ * woff2 (latin subset, 48 256 bytes) and no npm dependency. SIL Open Font
+ * License 1.1; the licence text ships beside the file as src/fonts/Inter-OFL.txt.
+ *
+ * The latin subset carries U+2000-206F (curly quotes, en dash) and U+20AC, so
+ * the punctuation and currency a card can hold render in Inter rather than
+ * falling back mid-word.
+ */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../../fonts/Inter-latin-wght-normal.woff2') format('woff2');
+}

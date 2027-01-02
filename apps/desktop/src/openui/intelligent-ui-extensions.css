@@ -1,0 +1,195 @@
+/*
+ * SearchImage's own styles, from thesysdev/open-intelligent-ui
+ * src/lib/components/components.css (MIT). The `--iui-*` names are that app's
+ * local aliases; here they point at the library's own tokens, so the photo
+ * placeholder, its shimmer and its empty icon follow the same theme as the rest.
+ */
+.hermes-intelligent-ui-surface,
+.hermes-intelligent-ui-gallery {
+  --iui-canvas: var(--openui-intelligent-canvas, transparent);
+  --iui-photo-empty: var(--openui-intelligent-photo-empty, rgb(0 0 0 / 6%));
+  --iui-photo-empty-icon: var(--openui-intelligent-photo-empty-icon, currentColor);
+}
+
+[class*='iui-'] {
+  font-variation-settings: normal;
+}
+
+.iui-image {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--iui-photo-empty);
+}
+
+.iui-image:not(.is-loaded)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+      100deg,
+      transparent 30%,
+      color-mix(in srgb, var(--iui-canvas) 55%, transparent) 50%,
+      transparent 70%
+    )
+    0 0 / 220% 100%;
+  animation: iui-shimmer 1.4s linear infinite;
+}
+
+.iui-image:has(.iui-image-empty)::before {
+  display: none;
+}
+
+@keyframes iui-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+
+.iui-image > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.iui-image.is-contain > img {
+  object-fit: contain;
+}
+
+.iui-image.is-loaded > img {
+  opacity: 1;
+}
+
+.iui-image-empty {
+  width: 26px;
+  height: 26px;
+  color: var(--iui-photo-empty-icon);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .iui-image > img {
+    transition: none;
+  }
+
+  .iui-image::before {
+    animation: none;
+  }
+}
+/* A photo that could not be found or loaded keeps the space it would have taken and
+   says, in words, what it was going to show. */
+.iui-image-empty {
+  align-items: center;
+  color: var(--iui-photo-empty-icon, currentColor);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  inset: 0;
+  justify-content: center;
+  padding: 8px;
+  position: absolute;
+  text-align: center;
+}
+
+.iui-image-empty-label {
+  font-size: 11px;
+  line-height: 1.3;
+  max-width: 90%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The reference app's caption tracking: the package sets the 12px size and the
+   muted colour, but leaves letter-spacing to the app. Measured against
+   openui.com/demo/intelligent-ui: -0.16px there, `normal` here before this. */
+.openui-intelligent-caption {
+  letter-spacing: -0.16px;
+}
+
+/* A product card: the picture the source page serves, the name, the site, and the way
+   out. The tile keeps its size whether or not a picture arrived, so a page with no
+   picture does not leave a hole where the photo would have been. */
+.iui-product {
+  align-items: center;
+  background: var(--iui-photo-empty, rgb(0 0 0 / 6%));
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+}
+
+.iui-product-shot {
+  align-items: center;
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  border-radius: 8px;
+  display: inline-flex;
+  flex: none;
+  height: 56px;
+  justify-content: center;
+  overflow: hidden;
+  width: 56px;
+}
+
+.iui-product-shot > img {
+  height: 100%;
+  object-fit: contain;
+  width: 100%;
+}
+
+.iui-product-shot-glyph {
+  height: 20px;
+  opacity: 0.55;
+  width: 20px;
+}
+
+.iui-product-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.iui-product-title {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.iui-product-note {
+  font-size: 11px;
+  line-height: 1.3;
+  opacity: 0.72;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.iui-product-open {
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 999px;
+  color: inherit;
+  flex: none;
+  font-size: 12px;
+  line-height: 1;
+  margin-left: auto;
+  padding: 7px 12px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.iui-product-open:hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}

@@ -4932,6 +4932,7 @@ export const zhOverrides = {
       replyTargetUser: '你',
       replyTargetAgent: 'Hermes',
       cancelReply: '取消回复',
+      programExcerpt: '交互视图',
       dismissError: '关闭错误',
       errorGenericProvider: 'AI 服务',
       ...zhErrorCard,

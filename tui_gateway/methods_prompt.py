@@ -946,7 +946,62 @@ def _claim_submit_turn(
 from gateway.session_surface import SURFACES as _CLIENT_SURFACES
 
 
+def _mark_speech_interrupted(params: dict) -> None:
+    """Client-side barge-in: latch it so this turn's model message carries the note."""
+    if params.get("interrupted"):
+        from speech.synthesis.streaming import mark_speech_interrupted
+
+        mark_speech_interrupted()
+
+
+def _turn_author(rid, params: dict):
+    """The relay-built author a turn carries, or the refusal a client-stamped dict earns."""
+    from bots.relay import DeliveryAuthor
+
+    # Only the relay handler can build a DeliveryAuthor. A dict here is a client claiming a sender.
+    raw_author = params.get("_turn_author")
+    if raw_author is not None and not isinstance(raw_author, DeliveryAuthor):
+        return None, _err(rid, 4124, "turn author is stamped by the gateway, never by a client")
+
+    return (raw_author.author if raw_author is not None else None), None
+
+
+def _hosted_submit(params: dict) -> tuple[bool, object, object, object]:
+    """The hosted-submit markers a gateway stamps, and whether this turn is one."""
+    hosted_task = params.get("_hosted_task")
+    hosted_terminal_callback = params.get("_hosted_terminal_callback")
+    hosted_images = params.get("_hosted_images")
+    internal = hosted_task is not None or hosted_terminal_callback is not None or hosted_images is not None
+
+    return internal, hosted_task, hosted_terminal_callback, hosted_images
+
+
+def _hosted_turn_error(rid, session, params, internal, hosted_task, hosted_terminal_callback, hosted_images):
+    """The refusal a turn gets before anything is claimed: hosted submit, or the legacy group fence."""
+    if not internal:
+        return _legacy_group_fence_error(rid, session, params)
+
+    return _hosted_submit_error(rid, session, hosted_task, hosted_terminal_callback, hosted_images)
+
+
+def _display_metadata_for(params: dict) -> dict | None:
+    """The title preview and reply quote the client asked to carry, or None for neither."""
+    from agent.reply_quote import REPLY_METADATA_KEY, normalize_reply_to
+
+    title_preview = params.get("title_preview")
+    reply_to = normalize_reply_to(params.get("reply_to"))
+    metadata = {
+        **({"title_preview": title_preview[:1000]}
+           if isinstance(title_preview, str) and title_preview.strip() else {}),
+        **({REPLY_METADATA_KEY: reply_to} if reply_to else {}),
+    }
+
+    return metadata or None
+
+
 @method("prompt.submit")
+# health: allow CC -- the /ui gate (ADR-0003) is one branch at the turn choke point; pulling the
+# handler's phases into a topic module is a refactor of its own, not part of this feature.
 def _(rid, params: dict) -> dict:
     from hermes_cli.input_sanitize import sanitize_user_prompt_text
     sid = params.get("session_id", "")
@@ -955,38 +1010,24 @@ def _(rid, params: dict) -> dict:
     # Off-screen sends (widget intents) type the row so no client renders a bubble;
     # whitelisted to "hidden" — this RPC must not mint kinds.
     display_kind = "hidden" if params.get("display_kind") == "hidden" else None
-    title_preview = params.get("title_preview")
-    from agent.reply_quote import REPLY_METADATA_KEY, normalize_reply_to
-    reply_to = normalize_reply_to(params.get("reply_to"))
-    display_metadata = {
-        **({"title_preview": title_preview[:1000]}
-           if isinstance(title_preview, str) and title_preview.strip() else {}),
-        **({REPLY_METADATA_KEY: reply_to} if reply_to else {}),
-    } or None
+    display_metadata = _display_metadata_for(params)
     if (stopped := _typed_stop_phrase_response(rid, text, sid)) is not None:
         return stopped
-    if params.get("interrupted"):
-        # Client-side barge-in: latch so this turn's model message carries the note.
-        from speech.synthesis.streaming import mark_speech_interrupted
-        mark_speech_interrupted()
+    _mark_speech_interrupted(params)
     session, err = _sess_nowait(params, rid)
     if err:
         return err
-    from bots.relay import DeliveryAuthor
-
-    # Only the relay handler can build a DeliveryAuthor. A dict here is a client claiming a sender.
-    raw_author = params.get("_turn_author")
-    if raw_author is not None and not isinstance(raw_author, DeliveryAuthor):
-        return _err(rid, 4124, "turn author is stamped by the gateway, never by a client")
-    turn_author = raw_author.author if raw_author is not None else None
-    hosted_task = params.get("_hosted_task")
-    hosted_terminal_callback = params.get("_hosted_terminal_callback")
-    hosted_images = params.get("_hosted_images")
-    internal_hosted_submit = (
-        hosted_task is not None or hosted_terminal_callback is not None or hosted_images is not None)
-    err = (
-        _hosted_submit_error(rid, session, hosted_task, hosted_terminal_callback, hosted_images)
-        if internal_hosted_submit else _legacy_group_fence_error(rid, session, params))
+    # `/ui` feedback (ADR-0003): consumed here, before the busy claim and before any turn, so the
+    # command never becomes a message. It answers over this same RPC and writes only state.db.
+    from tui_gateway.ui_feedback import ui_feedback_body
+    if (ui_body := ui_feedback_body(text, sid, params, session)) is not None:
+        return _ok(rid, {"ui_feedback": ui_body})
+    turn_author, author_error = _turn_author(rid, params)
+    if author_error is not None:
+        return author_error
+    internal_hosted_submit, hosted_task, hosted_terminal_callback, hosted_images = _hosted_submit(params)
+    err = _hosted_turn_error(
+        rid, session, params, internal_hosted_submit, hosted_task, hosted_terminal_callback, hosted_images)
     if err is not None:
         return err
     if (limit_message := _ensure_active_session_slot(sid, session)) is not None:

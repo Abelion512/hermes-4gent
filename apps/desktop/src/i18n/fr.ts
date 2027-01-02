@@ -5589,6 +5589,7 @@ export const frOverrides = {
       replyTargetUser: 'Vous',
       replyTargetAgent: 'Hermes',
       cancelReply: 'Annuler la réponse',
+      programExcerpt: 'Vue interactive',
       dismissError: "Ignorer l'erreur",
       responseContinuing: 'Reprise en cours…',
       responseStopped: 'Réponse interrompue',

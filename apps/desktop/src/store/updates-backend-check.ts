@@ -1,5 +1,30 @@
 import type { DesktopUpdateStatus } from '@/global'
+import { isReleaseNewer, parseVersion } from '@/lib/version-compare'
 import type { BackendUpdateCheckResponse } from '@/types/hermes'
+
+type UpdateSignal = { dateNewer: boolean; noSignal: boolean }
+
+/** What this answer gives us to compare: a readable version, or the release and build dates. */
+function updateSignal(res: BackendUpdateCheckResponse): UpdateSignal {
+  const versionKnown = parseVersion((res.current_version ?? '').trim()).valid
+  const dateNewer = !versionKnown && isReleaseNewer(res.release_date, res.build_date)
+
+  return { dateNewer, noSignal: !versionKnown && !dateNewer }
+}
+
+/** The tag an offer points at, or nothing when there is no offer to make. */
+function latestTagFor(res: BackendUpdateCheckResponse, signal: UpdateSignal): string | undefined {
+  if (signal.noSignal || !res.update_available || !res.source_version || res.rollback_to) {
+    return undefined
+  }
+
+  return `v${res.source_version}`
+}
+
+/** The repository the update link should name, or nothing so it falls back to upstream. */
+function repositoryFor(res: BackendUpdateCheckResponse): string | undefined {
+  return res.repository?.trim() || undefined
+}
 
 export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateStatus {
   // The producer's contract (web_routers/actions.py): behind is 0 = up to
@@ -19,7 +44,17 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
   // that actually ran may claim there is nothing to update. Backends that
   // cannot self-update also answer `behind: null`, but `can_apply: false`
   // renders the unsupported copy first — those must not become failures.
-  const checkFailed = res.can_apply && res.behind === null
+  // The contract this mapping has always had stays: `update_available`, `behind`
+  // and the target identity are the backend's answer, passed through. The one
+  // new case is a machine whose version cannot be read AND whose dates cannot be
+  // compared: then nothing may be claimed, so the offer is withdrawn and the
+  // check is reported as failed - the mirror of "never call an unchecked machine
+  // up to date". Everything else is untouched.
+  const signal = updateSignal(res)
+  const { dateNewer, noSignal } = signal
+  // A check that could not run (`behind: null` from a git backend) and a machine
+  // with nothing to compare are both failures to report, never "up to date".
+  const checkFailed = res.can_apply && (res.behind === null || noSignal)
 
   const sourceVersion = res.rollback_to || res.source_version || undefined
 
@@ -27,19 +62,19 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
     supported: res.can_apply,
     error: checkFailed ? 'check-failed' : undefined,
     message: res.message ?? undefined,
-    updateAvailable: res.update_available,
+    updateAvailable: noSignal ? false : res.update_available || dateNewer,
     rollback: Boolean(res.rollback_to),
     held: res.held ?? undefined,
     sourceVersion,
     aheadOfRelease: typeof res.ahead_of_release === 'boolean' ? res.ahead_of_release : undefined,
-    behind: behind === null || behind < 0 ? null : behind,
+    behind: noSignal || behind === null || behind < 0 ? null : behind,
     currentVersion: res.current_version,
     channel: res.channel?.trim() || undefined,
     channelSelectable: res.channel_selectable === true ? true : undefined,
     branch: res.branch?.trim() || undefined,
-    latestTag: res.update_available && res.source_version && !res.rollback_to ? `v${res.source_version}` : undefined,
-    targetSha: res.update_available ? `backend:${res.current_version}` : undefined,
-    repository: res.repository?.trim() || undefined,
+    latestTag: latestTagFor(res, signal),
+    targetSha: noSignal || !res.update_available ? undefined : `backend:${res.current_version}`,
+    repository: repositoryFor(res),
     commits: res.commits,
     fetchedAt: Date.now()
   }

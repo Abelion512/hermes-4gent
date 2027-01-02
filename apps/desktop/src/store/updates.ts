@@ -8,6 +8,7 @@ import { atom } from 'nanostores'
 
 import { CANONICAL_GATEWAY_PROTOCOL } from '@/api/canonical-protocol'
 import { $apiRequestScope, connectionScoped, profileScoped, type ResolvedOwner, resolveOwnerNow } from '@/api/client'
+import { getStatus } from '@/api/config'
 import type {
   DesktopUpdateApplyOptions,
   DesktopUpdateApplyResult,
@@ -21,6 +22,7 @@ import type {
 } from '@/global'
 import { checkHermesUpdate, getActionStatus, setHermesUpdateChannel, updateHermes } from '@/hermes'
 import { translateNow } from '@/i18n'
+import { webappBuildTime } from '@/lib/build-stamp'
 import { persistString, storedString } from '@/lib/storage'
 import {
   $backendUpdateWait,
@@ -53,7 +55,9 @@ import { recordIaAction } from '@/store/ia-metrics'
 import { refreshMachineVersions, startMachineVersionWatch, stopMachineVersionWatch } from '@/store/machine-versions'
 import { $notifications, dismissNotification, notify } from '@/store/notifications'
 import { $connection } from '@/store/session'
+import { cachedReleaseDate, rememberReleaseDate } from '@/store/status-release-date'
 import { toastSnooze } from '@/store/toast-snooze'
+import { isUpdateDismissed, offeredVersion } from '@/store/update-dismissal'
 import { createUpdateCheckLane, mapBackendCheck } from '@/store/updates-backend-check'
 import type { SourceUpdateChannel } from '@/store/updates-channel'
 import { runEverythingFanOut } from '@/store/updates-everything-fanout'
@@ -386,6 +390,12 @@ export function maybeNotifyUpdateAvailable(status: DesktopUpdateStatus | null, t
   }
 
   if (updateToastSnooze.isActive()) {
+    return
+  }
+
+  // "Maybe later" is remembered against the version it was said to: the same
+  // offer stays quiet (a restart no longer brings it back), a newer one asks.
+  if (isUpdateDismissed(target, offeredVersion(status))) {
     return
   }
 
@@ -730,7 +740,22 @@ export function checkBackendUpdates({
   return backendCheckLane.runCheck({
     key: requestKey,
     stillOnKey: () => backendStatusScopeKey() === requestKey,
-    execute: async () => mapBackendCheck(await checkHermesUpdate(force)),
+    execute: async () => {
+      const check = await checkHermesUpdate(force)
+      // The release the backend claims, and the moment this bundle was built.
+      // Never `gateway_updated_at`: it moves on every restart and would hide a
+      // real update each time the gateway came back.
+      // Never awaited: the read is started and its answer is kept for the next
+      // check, so a status source that never settles cannot hold this lane.
+      rememberReleaseDate(() => getStatus())
+      const releaseDate = check.release_date ?? cachedReleaseDate()
+
+      return mapBackendCheck({
+        ...check,
+        build_date: check.build_date ?? webappBuildTime,
+        release_date: check.release_date ?? releaseDate
+      })
+    },
     commit: status => {
       $backendUpdateStatus.set(status)
       maybeNotifyUpdateAvailable(status, 'backend')

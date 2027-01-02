@@ -1,0 +1,115 @@
+/*
+ * The one place the theme cannot reach.
+ *
+ * `@openuidev/intelligent-ui-library` wraps every program in its own colour
+ * layer (`[class*="openui-intelligent-theme"]`) that re-declares the whole
+ * default `--openui-*` palette, so tokens set by our `ThemeProvider` on the
+ * outer scope are shadowed for everything inside it. The provider's
+ * `cssSelector` is therefore pointed at that layer as well (lang-surface.tsx),
+ * which covers every token the package exposes as a theme token.
+ *
+ * Two are not theme tokens: the Intelligent UI badge's own
+ * `--openui-intelligent-info` (ink) and `--openui-intelligent-info-soft`
+ * (fill), whose fallbacks are hard-coded blue in the library's stylesheet.
+ * They are set here, scoped to our own subtree, so an info badge follows the
+ * same monochrome rule as every other badge.
+ */
+/* The library's theme wrapper is not a descendant of our `[data-openui-scope]`
+   div (it renders inside the Renderer, which sits beside it), so requiring that
+   ancestor left every declaration below unapplied: the badge kept the package's
+   blue and the card kept the canvas fill. The wrapper class itself is the one
+   reliable hook — it only exists where the library draws — so the reach is
+   intentionally global: any other use of the library on the page gets these
+   overrides too, which is the price of a hook that cannot be scoped. */
+[class*='openui-intelligent-theme'],
+[class*='openui-theme-portal'] {
+  /* Badge ink and fill: not theme tokens, hard-coded blue fallbacks. */
+  --openui-intelligent-info: light-dark(oklch(0.269 0 0 / 1), oklch(0.985 0 89.876 / 1));
+  --openui-intelligent-info-soft: light-dark(oklch(0.97 0 89.876 / 1), oklch(1 0 89.876 / 0.08));
+  /* Card corners and the rhythm between a card's own children: the layer's own
+     knobs (14px and 12px by default), not `radius3xl`/`spaceM` from the theme. */
+  --openui-intelligent-radius-xl: 14px;
+  --openui-intelligent-space-group: 12px;
+
+  /* Card, measured against openui.com/demo/intelligent-ui: a 4% ink fill with a
+     transparent border, not a white panel inside a hairline. The package reads
+     these two custom properties before its own defaults, so this is the hook it
+     exposes rather than a rule aimed at its element. */
+  --_openui-intelligent-card-background: light-dark(
+    color-mix(in srgb, oklch(0.097 0 0) 4%, transparent),
+    color-mix(in srgb, oklch(0.985 0 0) 6%, transparent)
+  );
+  --_openui-intelligent-card-border: transparent;
+}
+/*
+ * The visual transcript lays itself out at its content's width, which on a
+ * phone is wider than the column it sits in, so an answer's text runs off the
+ * right edge. On a phone it takes the column's width instead.
+ */
+@media (max-width: 640px) {
+  [data-visual-transcript='true'] {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+  }
+}
+/*
+ * Phone body text, matched against the two references measured at the same
+ * width (ChatGPT mobile and the OpenUI demo): 16px on a 26px line at regular
+ * weight. The library draws body copy at 500, which reads heavier and denser
+ * than either reference on a phone.
+ */
+@media (max-width: 640px) {
+  [class*='openui-intelligent-theme'] .openui-intelligent-text {
+    font-weight: 400;
+    line-height: 26px;
+  }
+}
+
+/* The floor applies at every width, phones included: without it the library's inline
+   three-column template squeezes each card to a third of the transcript column, which is
+   the bug this rule exists for. A phone gets its single column back from the media query
+   at the bottom of this file, which overrides the floor there rather than the floor
+   disappearing first. */
+[data-openui-rail-host] [class*='openui-intelligent-theme'] [data-iui-rail-row]:has(> :nth-child(3):last-child) {
+  /* A floor, not a squeeze: three cards keep a readable width and the row
+       scrolls instead, with the chevrons `openui-card-rail.tsx` draws over it.
+       Keyed on `data-iui-rail-row`, which `CardRowRails` puts on every row it
+       manages: this directory may not style a library element
+       (`intelligent-ui-boundary.test.ts`), and that attribute is ours. Gated on the
+       rail host too: a host without `CardRowRails` (the gallery) would otherwise
+       scroll with the scrollbar hidden and nothing to click. */
+  grid-template-columns: repeat(3, minmax(220px, 1fr)) !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+[data-openui-rail-host]
+  [class*='openui-intelligent-theme']
+  [data-iui-rail-row]:has(> :nth-child(3):last-child)::-webkit-scrollbar {
+  display: none;
+}
+
+/* The card's own fill and the card-set rules belong to #56 (`lang-theme-card-set.css`);
+   this file draws the row's rails and does not touch the card surface. */
+
+/*
+ * A phone keeps one column per card set.
+ *
+ * The floor above is (0,4,0) and carries `!important`, and #56's phone rule is (0,3,0)
+ * in its own `@media (max-width: 640px)`. A media query adds no specificity, so once
+ * both land the floor would win on a phone and hold three cards at 220px each: 660px
+ * minimum in a 360px column. The same selector, at the same specificity, written later
+ * and inside the same query, is what hands the phone its single column back. The
+ * `!important` stays because it is fighting the library's inline grid template.
+ */
+@media (max-width: 640px) {
+  [data-openui-rail-host]
+    [class*='openui-intelligent-theme']
+    [data-iui-rail-row]:has(> :nth-child(3):last-child) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}

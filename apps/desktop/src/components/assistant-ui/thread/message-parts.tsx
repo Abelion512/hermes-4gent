@@ -24,6 +24,8 @@ import { rememberDisclosure, rememberedDisclosure } from '@/components/assistant
 import { TranscriptRowKeysContext } from '@/components/assistant-ui/thread/row-keys'
 import { TimelineTimestamp } from '@/components/assistant-ui/thread/timeline-timestamp'
 import { noteFolded, partFolded, TurnWorkFoldContext, workLineAt } from '@/components/assistant-ui/thread/turn-work-fold'
+import { VisualMessage } from '@/components/assistant-ui/thread/visual-message'
+import { shouldDrawWithLibrary } from '@/components/assistant-ui/thread/visual-message-program'
 import { DelegateTool } from '@/components/assistant-ui/tool/delegate'
 import { ToolFallback, ToolGroupSlot } from '@/components/assistant-ui/tool/fallback'
 import { parseMaybeObject, toolCallBlocked, toolCallFailed } from '@/components/assistant-ui/tool/fallback-model'
@@ -44,6 +46,7 @@ import { $reasoningCollapsedByDefault, $showReasoning } from '@/store/reasoning-
 import { $setupGuideOnboarding } from '@/store/shell-policy'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $showToolActivity } from '@/store/tool-activity'
+import { $uiMode } from '@/store/ui-mode'
 
 type TimelineToolCallProps = ToolCallMessagePartProps & { completedAt?: number; timestamp?: number }
 
@@ -233,6 +236,15 @@ const TimelineMarkdownText: FC<TimelineTextPartProps> = ({ completedAt, timestam
   const fold = use(TurnWorkFoldContext)
   // A run of work that opens with this note draws its "Worked for" line here.
   const line = workLineAt(fold, messageId, index, index)
+  // Visual draws plain prose with the Intelligent UI library. Anything the
+  // default renderer still owns (directives, images, code, inline HTML) stays
+  // on the default path until it is ported, so nothing is lost by the switch.
+  const uiMode = useStore($uiMode)
+  const visualSessionId = useStore(useSessionView().$runtimeId)
+  // A running turn keeps the Hermes renderer: the library would re-parse the
+  // whole program on every token. It draws the answer once the turn settles.
+  const turnRunning = useAuiState(s => s.message.status?.type === 'running')
+  const drawWithLibrary = shouldDrawWithLibrary({ mode: uiMode, running: turnRunning, text })
 
   // assistant-ui adds an empty continuation after a tool starts. It is not
   // prose yet and must not create paragraph spacing above pending approvals.
@@ -246,7 +258,16 @@ const TimelineMarkdownText: FC<TimelineTextPartProps> = ({ completedAt, timestam
     <>
       {line}
       <TimelineTimestamp className="mb-0.5 block" completedAt={completedAt} timestamp={timestamp} />
-      <MarkdownText containerProps={REPLY_CONTENT_CONTAINER_PROPS} />
+      {drawWithLibrary ? (
+        <VisualMessage
+          fallback={<MarkdownText containerProps={REPLY_CONTENT_CONTAINER_PROPS} />}
+          role="assistant"
+          sessionId={visualSessionId}
+          text={text}
+        />
+      ) : (
+        <MarkdownText containerProps={REPLY_CONTENT_CONTAINER_PROPS} />
+      )}
     </>
   )
 }
