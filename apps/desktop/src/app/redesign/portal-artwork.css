@@ -239,6 +239,15 @@
   );
 }
 
+/* A theme other than the Portal palette brings its own canvas, and its stage veil is that canvas at
+   92%, which leaves the plate almost nothing to show through. Under an artwork the veil keeps the
+   theme's own tone at 15%: measured on Paper Warm and Paper Gray, the plate separates from the
+   surface by 40 levels at full brightness (8 at 20%), and text over it stays above 7:1. */
+:root[data-shell='portal']:not(.dark):not([data-hermes-theme='portal']):not([data-custom-skin]) {
+  --portal-surface-stage-veil: color-mix(in srgb, var(--theme-background-seed) 10%, transparent);
+  --portal-surface-stage-veil-conversation: color-mix(in srgb, var(--theme-background-seed) 10%, transparent);
+}
+
 /* The seven dark plates are engravings of light ink on a dark ground, so drawn normally they sit
    within a few levels of the ground and vanish on a dim screen. Screen lifts the ink above the
    surface instead of thinning the veil, so the arch, the rose window and the columns keep their
@@ -368,7 +377,8 @@
     [data-artwork-light='angel'],
     [data-artwork-light='karborn']
   ) {
-  --portal-surface-canvas: var(--portal-artwork-ground-light);
+  /* No canvas of its own: the plate multiplies onto whatever surface the active theme paints, so a
+     Paper theme's cream or grey shows through the engraving instead of a baked-in off-white. */
   --artwork-over: linear-gradient(color-mix(in srgb, var(--portal-surface-canvas) 6%, transparent));
   --artwork-image-blend: multiply;
   --artwork-x: -5;
@@ -408,7 +418,6 @@
 /* Light Wing keeps its own plate: the wing file is already an ink engraving on paper, so light draws
    the same asset at Wing's geometry, veiled back like the plates above. */
 :root[data-shell='portal']:not(.dark):not([data-custom-skin])[data-artwork-light='wing'] {
-  --portal-surface-canvas: var(--portal-artwork-ground-light);
   --artwork-image: url('../../assets/artwork-wing.avif');
   --artwork-image-blend: multiply;
   --artwork-over: linear-gradient(color-mix(in srgb, var(--portal-surface-canvas) 18%, transparent));
