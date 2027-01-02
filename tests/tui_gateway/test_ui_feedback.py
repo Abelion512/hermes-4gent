@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from persistence.gateway.feedback import ModelFeedback
+from persistence.gateway.feedback import FeedbackEntry, ModelFeedback
 from tui_gateway.turn_claim import TurnClaim
 from tui_gateway.ui_feedback import (
     NO_ANSWER_TEXT,
@@ -27,6 +27,7 @@ class FakeFeedback:
         self.records = []
         self.undos = 0
         self.calls = []
+        self.stored = []
 
     def record(self, session_id, *, verdict, tag=None, message_id=None, answer_index=None, model=None, now=None,
                target_index=None, note=None):
@@ -55,7 +56,7 @@ class FakeFeedback:
 
     def recent(self, session_id, *, limit):
         self.calls.append(("recent", session_id))
-        return ()
+        return tuple(self.stored[:limit])
 
 
 def opener(feedback):
@@ -464,3 +465,48 @@ def test_a_reason_typed_after_ok_is_stored_instead_of_dropped():
 
     assert body["action"] == "ok"
     assert feedback.records[0]["note"] == "tabelnya kebaca"
+
+
+def test_feedback_rows_rebuild_each_verdict_as_a_transcript_line():
+    """A reloaded `/ui` row is the line the command drew: the typed command plus the answer `prompt.submit`
+    gave, oldest first so the thread reads in the order it happened."""
+    from tui_gateway.ui_feedback import feedback_rows
+
+    feedback = FakeFeedback()
+    feedback.stored = [
+        FeedbackEntry(ts=20.0, session_id="s", message_id=None, answer_index=None, verdict="bad", tag="gambar",
+                      model=None, target_index=3, note="foto ketiga blur"),
+        FeedbackEntry(ts=10.0, session_id="s", message_id=None, answer_index=None, verdict="ok", tag=None,
+                      model=None, note="bagus"),
+    ]
+
+    rows = feedback_rows(feedback, "s")
+
+    assert [row["ts"] for row in rows] == [10.0, 20.0]
+    assert rows[0] == {"ts": 10.0, "command": "/ui ok - bagus",
+                       "answer": {"action": "ok", "text": "feedback sent · ok"}}
+    assert rows[1]["command"] == "/ui bad gambar 3 - foto ketiga blur"
+    assert rows[1]["answer"] == {"action": "bad", "tag": "gambar", "text": "feedback sent · bad/gambar · #3"}
+
+
+def test_feedback_rows_keep_a_verdict_that_carried_no_note():
+    """The note is the reader's words, not part of the command: a verdict without one is still a row."""
+    from tui_gateway.ui_feedback import feedback_rows
+
+    feedback = FakeFeedback()
+    feedback.stored = [FeedbackEntry(ts=5.0, session_id="s", message_id=None, answer_index=None, verdict="ok",
+                                     tag=None, model=None)]
+
+    assert feedback_rows(feedback, "s") == [
+        {"ts": 5.0, "command": "/ui ok", "answer": {"action": "ok", "text": "feedback sent · ok"}}]
+
+
+def test_feedback_rows_are_a_read_and_nothing_else():
+    """Rebuilding the transcript asks the store for rows; it never writes one and never touches a message."""
+    from tui_gateway.ui_feedback import feedback_rows
+
+    feedback = FakeFeedback()
+
+    assert feedback_rows(feedback, "s") == []
+    assert feedback.calls == [("recent", "s")]
+    assert feedback.records == []
