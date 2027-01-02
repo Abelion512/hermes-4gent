@@ -4,7 +4,7 @@ A `/ui` command is consumed inside ``prompt.submit`` before the model turn, answ
 itself over the same RPC, and writes one row to the gateway ``state.db``. Nothing
 reaches the transcript: no user row, no assistant row, no turn.
 
-Commands: ``/ui ok``, ``/ui bad <gambar|layout|kosong|lambat|link> [n] [- <note>]``,
+Commands: ``/ui ok - <reason>``, ``/ui bad <gambar|layout|kosong|lambat|link> [n] - <reason>``,
 ``/ui undo``, ``/ui stats``, ``/ui list``.
 
 ``n`` is the 1-based rendered item of the answer the reader is talking about (the 3rd of
@@ -32,7 +32,7 @@ UI_COMMAND = "/ui"
 UI_TAGS = ("gambar", "layout", "kosong", "lambat", "link")
 UI_ACTIONS = ("ok", "bad", "undo", "stats", "list")
 NO_ANSWER_TEXT = "belum ada jawaban untuk dinilai"
-USAGE_TEXT = "/ui ok | /ui bad <tag> [n] [- catatan] | /ui undo | /ui stats | /ui list"
+USAGE_TEXT = "/ui ok - <alasan> | /ui bad <tag> [n] - <alasan> | /ui undo | /ui stats | /ui list"
 STATS_WINDOW_S = 7 * 24 * 3600
 LIST_LIMIT = 10
 # A note is the reader's own words; past this the row keeps the first 500 and the reply says so.
@@ -84,8 +84,11 @@ def parse_ui_feedback(text: Any) -> Optional[UiFeedbackCommand]:
         return UiFeedbackCommand("help")
     action = parts[0].lower()
     if action == "ok":
-        # Trailing words after `ok` are not a note (nothing to describe); they are ignored, as before.
-        return UiFeedbackCommand("ok")
+        # Every verdict owes a reason, the good ones included: an `ok` with no " - <alasan>" is the
+        # usage line, and the words the reader did type are stored rather than dropped.
+        if not note:
+            return UiFeedbackCommand("help")
+        return UiFeedbackCommand("ok", None, None, note, truncated)
     if action in ("undo", "stats", "list"):
         return UiFeedbackCommand(action)
     if action != "bad":
@@ -103,6 +106,10 @@ def parse_ui_feedback(text: Any) -> Optional[UiFeedbackCommand]:
         index = int(extra[0])
         if index < 1:
             return UiFeedbackCommand("help")
+    if not note:
+        # A tag names the kind of fault; the reason is the reader's own words, and a row without
+        # them is the archive nobody can act on. `/ui bad <tag>` alone is the usage line.
+        return UiFeedbackCommand("help")
     return UiFeedbackCommand("bad", tag, index, note, truncated)
 
 
