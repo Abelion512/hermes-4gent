@@ -105,6 +105,7 @@ import type { createSlashMessage, SlashAttachmentSync } from './slash-message'
 import { sessionCommandHandlers } from './slash-session-commands'
 import { stopInterruptParams } from './stop-turn'
 import { captureSubmissionDestination, destinationAfterCreate } from './submission-destination'
+import { type UiFeedbackAnswer, uiFeedbackBlock, uiFeedbackLines } from './ui-feedback-block'
 import {
   type GatewayRequest,
   isSessionIdCandidate,
@@ -114,8 +115,6 @@ import {
   type SubmitTextOptions,
   withSessionNotFoundResume
 } from './utils'
-
-import { uiFeedbackBlock } from './ui-feedback-block'
 
 // Manual compression is LLM-bound and routinely outlives the desktop's 30s
 // default WS request timeout on large sessions. The gateway blocks its own
@@ -490,12 +489,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
       // build-renderSlashOutput boilerplate every exec-style handler repeats.
       const withSlashOutput = async (
         ctx: SlashActionCtx
-      ): Promise<{
-        render: (text: string) => void
-        renderFeedback: (command: string, block: string) => void
-        sessionId: string
-        storedSessionId: string | null
-      } | null> => {
+      ): Promise<{ render: (text: string) => void; sessionId: string; storedSessionId: string | null } | null> => {
         // A slash on a fresh draft creates the backend session; seed the
         // sidebar preview with the typed command so the row doesn't sit as
         // "Untitled session" (auto-title only fires after a full exchange,
@@ -532,13 +526,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
             storedSessionId
           )
 
-        // A judgement (`/ui`) is one line in the transcript, and it reads as the command it was:
-        // `slash:` is the shape the thread already draws as a mono command header with its output
-        // under it, so a judgement is never mistaken for something the model said.
-        const renderFeedback = (command: string, block: string) =>
-          appendSessionTextMessage(sessionId, 'system', slashStatusText(command, block), storedSessionId)
-
-        return { render, renderFeedback, sessionId, storedSessionId }
+        return { render, sessionId, storedSessionId }
       }
 
       // `exec` commands (and unknown skill / quick commands the backend owns)
@@ -631,17 +619,13 @@ export function useSlashCommand(deps: SlashCommandDeps) {
         const replyTo = replyTargetFor(sessionId) ?? replyTargetFor(storedSessionId)
 
         try {
-          const result = await requestGateway<{
-            ui_feedback?: { action?: string; lines?: string[]; text?: string }
-          }>('prompt.submit', {
+          const result = await requestGateway<{ ui_feedback?: UiFeedbackAnswer }>('prompt.submit', {
             session_id: sessionId,
             text: ctx.command,
             ...(replyTo ? { reply_to: replyToWire(replyTo) } : {})
           })
           const answer = result?.ui_feedback
-          // `lines` is the whole answer; `text` is only its first line, kept for older gateways.
-          const lines = answer?.lines?.length ? answer.lines : answer?.text ? [answer.text] : []
-          const block = uiFeedbackBlock(lines, answer?.action ?? '')
+          const block = uiFeedbackBlock(uiFeedbackLines(answer), answer?.action ?? '')
 
           if (!block) {
             resolved.render(`/${ctx.name}: no output`)
@@ -649,7 +633,9 @@ export function useSlashCommand(deps: SlashCommandDeps) {
             return
           }
 
-          resolved.renderFeedback(ctx.command, block)
+          // One row, drawn as the command it was: `slash:` is the shape the thread already renders as
+          // a mono command header plus its output, so a judgement is never mistaken for a model answer.
+          appendSessionTextMessage(sessionId, 'system', slashStatusText(ctx.command, block), storedSessionId)
 
           if (replyTo) {
             clearReplyTarget(sessionId)
