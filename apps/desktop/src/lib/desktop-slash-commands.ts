@@ -130,6 +130,10 @@ export type DesktopUnavailableReason = 'advanced' | 'composer-voice' | 'messagin
  * - `exec`       → runs on the backend via slash.exec / command.dispatch and
  *                  renders its text output inline. Only commands WITHOUT a
  *                  dedicated RPC should stay here.
+ * - `prompt`     → the typed line is a prompt, not a command: the composer
+ *                  posts it to `prompt.submit` and shows the one line it
+ *                  answers. For a command the gateway captures before the
+ *                  turn (`/ui`, ADR-0003), which no exec path can run.
  * - `unavailable`→ a known command with genuinely no desktop UI (terminal-only,
  *                  messaging-only, …); shows a reason instead of executing
  */
@@ -143,6 +147,7 @@ export type DesktopCommandSurface =
       buildParams: (ctx: SlashCommandBuildCtx) => Record<string, unknown>
     }
   | { kind: 'exec' }
+  | { kind: 'prompt' }
   | { kind: 'unavailable'; reason: DesktopUnavailableReason }
 
 /**
@@ -200,6 +205,7 @@ export interface DesktopCommandSpec {
 }
 
 const exec = (): DesktopCommandSurface => ({ kind: 'exec' })
+const prompt = (): DesktopCommandSurface => ({ kind: 'prompt' })
 const action = (id: DesktopActionId): DesktopCommandSurface => ({ kind: 'action', action: id })
 const picker = (id: DesktopPickerId): DesktopCommandSurface => ({ kind: 'picker', picker: id })
 const unavailable = (reason: DesktopUnavailableReason): DesktopCommandSurface => ({ kind: 'unavailable', reason })
@@ -431,6 +437,17 @@ const DESKTOP_COMMAND_SPECS: readonly DesktopCommandSpec[] = [
     surface: exec(),
     argumentMode: 'options',
     desktopSubcommands: ['pending', 'approve', 'reject', 'diff', 'approval']
+  },
+  {
+    // `/ui` judges the answer on screen (docs/adr/0003-ui-feedback-command.md). The gateway captures
+    // it inside prompt.submit, before the turn, so the row and its one-line reply never enter the
+    // transcript — which is why this row sends the text as a prompt instead of exec'ing it. The
+    // subcommands are here for the popover: picking one inserts it, sending stays one action.
+    name: '/ui',
+    description: 'Feedback on an Intelligent UI answer',
+    surface: prompt(),
+    argumentMode: 'mixed',
+    desktopSubcommands: ['ok', 'bad', 'undo', 'stats', 'list']
   }
 ]
 

@@ -32,6 +32,9 @@ const REVIEW_NOTE_RE = /^review:(?<label>[^:\n]+):?\s*(?<detail>[\s\S]*)$/
 // A usage-window plan gauge exactly as the backend renders it: `[` + 10 cells of
 // `|` then spaces + `]`. Only a window plan's /usage output carries one.
 const USAGE_WINDOW_GAUGE_RE = /\[(?=[| ]{10}\])\|* *\]/
+// `/ui` answers with a table (`list`) or a column of counts (`stats`); both only line up in a
+// monospace face, for the same reason a window plan's gauge gets one.
+const UI_FEEDBACK_COMMAND_RE = /^\/ui(?:\s|$)/
 
 interface BackgroundResultProps {
   text: string
@@ -308,7 +311,7 @@ const SystemMessageBody: FC = () => {
     const multiline = output.includes('\n')
     // A window plan's /usage (token table + `[||||||    ]` plan gauges) only lines
     // up in a monospace face. Every other output keeps the default face.
-    const tabular = multiline && USAGE_WINDOW_GAUGE_RE.test(output)
+    const tabular = multiline && (USAGE_WINDOW_GAUGE_RE.test(output) || UI_FEEDBACK_COMMAND_RE.test(slashStatus.groups.command))
 
     return (
       <MessagePrimitive.Root

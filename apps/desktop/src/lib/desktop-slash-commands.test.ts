@@ -20,6 +20,7 @@ import {
   isDesktopSlashSuggestion,
   isDesktopSlashSuggestionWithOptions,
   rankSkillCommands,
+  rejectsSlashAttachments,
   rememberDesktopCommandsCatalog,
   resolveDesktopCommand,
   slashCompletionGroup,
@@ -538,5 +539,25 @@ describe('registry-derived block-list (contract with hermes_cli/commands.py)', (
         expect(isDesktopSlashCommand(name)).toBe(false)
       }
     }
+  })
+})
+
+describe('/ui is offered and sent as a prompt, not exec\'d', () => {
+  beforeEach(() => {
+    rememberDesktopCommandsCatalog(REGISTRY_CATALOG)
+  })
+
+  afterEach(() => {
+    rememberDesktopCommandsCatalog(undefined)
+  })
+
+  it('routes /ui to prompt.submit and keeps it in the popover with its five subcommands', () => {
+    // The gateway captures `/ui` inside prompt.submit (ADR-0003), so exec would be a dead end:
+    // slash.exec has no handler for it and the judgement would never be stored.
+    expect(resolveDesktopCommand('/ui')?.surface).toEqual({ kind: 'prompt' })
+    expect(isDesktopSlashSuggestion('/ui')).toBe(true)
+    expect(desktopSlashCommandArgumentMode('/ui')).toBe('mixed')
+    expect(desktopSubcommandUnavailableMessage('/ui', 'bad gambar 3')).toBeNull()
+    expect(rejectsSlashAttachments('/ui ok')).toBe(true)
   })
 })

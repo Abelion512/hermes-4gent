@@ -69,3 +69,11 @@ and must not be counted as finished:
 
 Until each of those is moved onto the Intelligent UI surface, the visual lane is
 partially converted, and any claim that it is fully converted is wrong.
+
+## 7. A feedback row is the lane's queue
+
+`/ui` writes one row per judgement (`docs/adr/0003-ui-feedback-command.md`). The row is work, not analytics: `queued` means nobody took it, `in_progress` means an agent claimed it and set `owner`, `fixed` means the PR that answers it merged and `ref` names that PR or commit, `wontfix` means it was refused on purpose and `ref` holds the reason.
+
+- The reader's command never moves a row past `queued`. An agent claims with `update_status(status="in_progress", owner=…)` on the feedback repository, and closes with `fixed` and a `ref`; `fixed` without a `ref` is refused, so a row cannot be closed on a claim.
+- `fixed` and `wontfix` are terminal. A row that comes back is a new row.
+- Nothing wakes an agent from a row and nothing is pushed back to the reader: the queue is read (`/ui list`), not subscribed to.

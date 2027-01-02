@@ -921,11 +921,22 @@ export interface SessionMessageResponse {
   session_id: string
 }
 
+/** One `/ui` verdict the session drew live (`tui_gateway/ui_feedback.py`): a display row, never a stored message. */
+export interface SessionFeedbackRow {
+  ts: number
+  /** The typed line: `/ui ok - <reason>`, `/ui bad <tag> [n] - <reason>`. */
+  command: string
+  /** The answer `prompt.submit` gave, in the shape the live row was drawn from. */
+  answer: { action: string; tag?: string; text: string }
+}
+
 export interface SessionMessagesResponse {
   /** Profile the page was read from (the serving process's own when the
    *  request named none). Absent on backends that predate the field. */
   profile?: string
   messages: SessionMessage[]
+  /** The session's `/ui` verdicts, oldest first, first page only; never part of `messages`, so the model never sees them. */
+  feedback_rows?: SessionFeedbackRow[]
   /** Read contracts the serving backend honours (`session-history-reads-v1`); absent on an older one. */
   capabilities?: string[]
   pagination?: {
