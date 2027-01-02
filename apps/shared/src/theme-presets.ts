@@ -550,6 +550,62 @@ export const THEME_PRESET_PALETTES = {
       userBubbleBorder: '#2e4060'
     }
   }
+  'paper-warm': {
+    colors: {
+      background: '#C2BBAD',
+      foreground: '#191816',
+      card: '#CCC5B8',
+      cardForeground: '#191816',
+      muted: '#B8B1A3',
+      mutedForeground: '#3E3A34',
+      popover: '#CCC5B8',
+      popoverForeground: '#191816',
+      primary: '#6E3020',
+      primaryForeground: '#FFFFFF',
+      secondary: '#CEBBAC',
+      secondaryForeground: '#514D46',
+      accent: '#CEBBAC',
+      accentForeground: '#6E3020',
+      border: '#A59E8F',
+      input: '#A59E8F',
+      ring: '#6E3020',
+      midground: '#6E3020',
+      destructive: '#6E3020',
+      destructiveForeground: '#FFFFFF',
+      sidebarBackground: '#B8B1A3',
+      sidebarBorder: '#A59E8F',
+      userBubble: '#CEBBAC',
+      userBubbleBorder: '#B39F8F',
+    }
+  },
+  'paper-gray': {
+    colors: {
+      background: '#B4B0A6',
+      foreground: '#191816',
+      card: '#BDB9AF',
+      cardForeground: '#191816',
+      muted: '#B8B1A3',
+      mutedForeground: '#25241F',
+      popover: '#BDB9AF',
+      popoverForeground: '#191816',
+      primary: '#5A2416',
+      primaryForeground: '#FFFFFF',
+      secondary: '#BFB0A3',
+      secondaryForeground: '#514D46',
+      accent: '#BFB0A3',
+      accentForeground: '#5A2416',
+      border: '#8F8B82',
+      input: '#8F8B82',
+      ring: '#5A2416',
+      midground: '#5A2416',
+      destructive: '#5A2416',
+      destructiveForeground: '#FFFFFF',
+      sidebarBackground: '#B8B1A3',
+      sidebarBorder: '#8F8B82',
+      userBubble: '#BFB0A3',
+      userBubbleBorder: '#A39587',
+    }
+  },
 } satisfies Record<string, ThemePresetPalette>
 
 export type ThemePresetName = keyof typeof THEME_PRESET_PALETTES
