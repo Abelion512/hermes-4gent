@@ -91,7 +91,25 @@ jobs:
           HERMES="${{ steps.pm.outputs.venv }}/bin/hermes"
           if [ ! -x "$HERMES" ]; then HERMES=$(command -v hermes || true); fi
           test -n "$HERMES" || { echo "::error::no hermes entry point"; exit 1; }
-          "$HERMES" config set webapp.enabled true || true
+          # The webapp mount is off by default (webapp.enabled: false). Turn it on in
+          # the profile the gateway will read, then start the gateway.
+          "${{ steps.pm.outputs.venv }}/bin/python" - <<'PYCFG'
+          import os
+          import pathlib
+          import yaml
+
+          home = pathlib.Path(os.environ.get("HERMES_HOME") or (pathlib.Path.home() / ".hermes"))
+          home.mkdir(parents=True, exist_ok=True)
+          path = home / "config.yaml"
+          config = yaml.safe_load(path.read_text()) if path.exists() else {}
+          config = config or {}
+          webapp = config.setdefault("webapp", {})
+          webapp["enabled"] = True
+          webapp.setdefault("host", "127.0.0.1")
+          webapp.setdefault("port", 9120)
+          path.write_text(yaml.safe_dump(config, sort_keys=False))
+          print("webapp.enabled =", webapp["enabled"], "in", path)
+          PYCFG
           nohup "$HERMES" serve > /tmp/gateway.log 2>&1 &
           echo $! > /tmp/gateway.pid
           for i in $(seq 1 90); do
