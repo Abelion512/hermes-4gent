@@ -122,12 +122,23 @@ describe.each([
     settle('A')
     expect([press('Enter'), press('Escape')], 'the shortcuts reached the chat behind the card').toEqual([true, true])
     releaseApprovalKey()
+    // The pause only counts while this card is alone, so it begins when A leaves the stack. Take that
+    // instant from the DOM: the wait below polls, so it can return up to a poll interval late and the
+    // assertion would then measure a pause that had already started.
+    let alone = 0
+    const gone = new MutationObserver(() => {
+      if (alone === 0 && card('A') === null) {
+        alone = performance.now()
+      }
+    })
+    gone.observe(window.document.body, { childList: true, subtree: true })
     fireEvent.click(run('B'))
     expect(answers).toEqual([])
     expect(card('B')!.hasAttribute('inert')).toBe(true)
 
     await waitFor(() => expect(card('A')).toBeNull())
-    const alone = performance.now()
+    gone.disconnect()
+    expect(alone, 'A never left the stack').toBeGreaterThan(0)
     press('Enter')
     releaseApprovalKey()
     fireEvent.click(run('B'))
