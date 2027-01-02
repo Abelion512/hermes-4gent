@@ -15,7 +15,8 @@
 // --cases takes a JSON file: [{ "name": "dark-ascend", "script": "..." }, ...]
 
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 
@@ -31,7 +32,7 @@ function arg(name, fallback = '') {
 const url = arg('url')
 const outDir = arg('out', 'shots')
 const prefix = arg('prefix', '')
-const settleMs = Number(arg('settle', '9000'))
+const settleMs = Number(arg('settle', '9000')) || 9000
 if (!url) {
   console.error('usage: pr_screenshots.mjs --url <url> --out <dir> [--cases <json>] [--settle <ms>]')
   process.exit(2)
@@ -80,10 +81,12 @@ async function evaluate(expression) {
   return result.result?.value
 }
 
-async function capture(path) {
+async function capture(path, fullPage) {
+  // captureBeyondViewport grows the shot to the whole document; the fold shot
+  // must leave it off, or both files carry the same picture.
   const shot = await send('Page.captureScreenshot', {
     format: 'png',
-    captureBeyondViewport: true,
+    captureBeyondViewport: fullPage,
     fromSurface: true
   })
   writeFileSync(path, Buffer.from(shot.data, 'base64'))
@@ -91,6 +94,7 @@ async function capture(path) {
 
 async function main() {
   mkdirSync(outDir, { recursive: true })
+  const profile = mkdtempSync(join(tmpdir(), 'pr-screenshots-chrome-'))
   chrome = spawn(findChrome(), [
     '--headless=new',
     '--no-sandbox',
@@ -99,7 +103,7 @@ async function main() {
     '--disable-dev-shm-usage',
     `--window-size=${WIDTH},${HEIGHT}`,
     `--remote-debugging-port=${PORT}`,
-    '--user-data-dir=/tmp/pr-screenshots-chrome',
+    `--user-data-dir=${profile}`,
     'about:blank'
   ], { stdio: 'ignore' })
 
@@ -162,8 +166,8 @@ async function main() {
     const page = await evaluate(
       'JSON.stringify({ title: document.title, url: location.href, height: document.body.scrollHeight, text: document.body.innerText.slice(0, 600) })'
     )
-    await capture(join(outDir, `${prefix}${name}.png`))
-    await capture(join(outDir, `${prefix}${name}-viewport.png`))
+    await capture(join(outDir, `${prefix}${name}.png`), true)
+    await capture(join(outDir, `${prefix}${name}-viewport.png`), false)
     report.push({ name, page: JSON.parse(page) })
     console.log(`captured ${name}: ${page}`)
   }
