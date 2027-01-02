@@ -362,13 +362,15 @@ describe('the first-time splash in the shell', () => {
     ).toBe(true)
     expect(within(artworks).getByText(copy.splash.theme.artwork.selected)).toBeTruthy()
 
-    // Light offers only what it draws (+ No background).
+    // Light draws every artwork now, so the pick stays offered there, and stays chosen.
     fireEvent.click(within(mode).getByRole('radio', { name: en.settings.modeOptions.light.label }))
     expect(
-      within(screen.getByRole('group', { name: copy.splash.theme.artwork.title })).queryByRole('radio', {
-        name: copy.splash.theme.artwork.names.karborn
-      })
-    ).toBeNull()
+      (
+        within(screen.getByRole('group', { name: copy.splash.theme.artwork.title })).getByRole('radio', {
+          name: copy.splash.theme.artwork.names.karborn
+        }) as HTMLInputElement
+      ).checked
+    ).toBe(true)
     disposeArtwork()
   })
 
