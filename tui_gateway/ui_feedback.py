@@ -270,6 +270,49 @@ def _stamp(ts: Any) -> str:
     local = time.localtime(float(ts))
     return f"{local.tm_mday} {_MONTHS[local.tm_mon - 1]} {local.tm_hour:02d}:{local.tm_min:02d}"
 
+ATTACHMENTS_REFUSED_TEXT = (
+    "/ui tidak menerima lampiran: {count} lampiran tetap di composer. "
+    "Kirim tanpa lampiran untuk memakai /ui."
+)
+# What a visual surface draws instead of the sentence above. The renderer owns the component;
+# this is the contract it reads, so the words are never hardcoded per client.
+ATTACHMENT_REJECTED_NOTICE = "attachment_rejected"
+ATTACHMENT_REJECTED_ACTIONS = (
+    {"id": "send_as_message", "label": "Kirim sebagai pesan biasa"},
+    {"id": "discard_attachments", "label": "Buang lampiran"},
+)
+
+
+def _staged_attachments(session: Any) -> list[str]:
+    """The files staged on this session that no turn has taken yet.
+
+    ``prompt.submit`` stages them as ``attached_images``/``attached_media``; a ``TurnClaim``
+    takes them for a real turn. A command that answers before that claim still sees them here.
+    """
+    if not isinstance(session, dict):
+        return []
+    return [*(session.get("attached_images") or ()), *(session.get("attached_media") or ())]
+
+
+def _attachment_refusal(count: int) -> dict:
+    """A command's answer when files are staged: say so, keep the files, name the next steps.
+
+    Leaving them staged is the hand-back: a command answers before ``TurnClaim`` runs, so nothing
+    has taken them. A claim that already took its own keeps them — those belong to the running
+    turn, and putting them back would run that turn without its images.
+    """
+    return {
+        "action": "help",
+        "attachments_kept": count,
+        "text": ATTACHMENTS_REFUSED_TEXT.format(count=count),
+        "notice": {
+            "kind": ATTACHMENT_REJECTED_NOTICE,
+            "command": UI_COMMAND,
+            "attachment_count": count,
+            "actions": [dict(action) for action in ATTACHMENT_REJECTED_ACTIONS],
+        },
+    }
+
 
 def ui_feedback_body(text: Any, sid: str, params: Any, session: Any, *,
                      db_opener: Any = None) -> Optional[dict]:
@@ -277,6 +320,10 @@ def ui_feedback_body(text: Any, sid: str, params: Any, session: Any, *,
     command = parse_ui_feedback(text)
     if command is None:
         return None
+
+    files = _staged_attachments(session)
+    if files:
+        return _attachment_refusal(len(files))
 
     if command.action == "help" or (command.action == "bad" and command.tag not in UI_TAGS):
         return {"action": "help", "text": USAGE_TEXT}

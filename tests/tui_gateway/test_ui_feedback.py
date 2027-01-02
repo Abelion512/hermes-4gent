@@ -4,10 +4,12 @@ The store's ``feedback`` repository is faked here: these tests pin the command's
 SQLite. The table and its verbs come from the protocol (``persistence/gateway/feedback.py``).
 """
 import contextlib
+import threading
 
 import pytest
 
 from persistence.gateway.feedback import ModelFeedback
+from tui_gateway.turn_claim import TurnClaim
 from tui_gateway.ui_feedback import (
     NO_ANSWER_TEXT,
     USAGE_TEXT,
@@ -338,3 +340,50 @@ def test_undo_still_says_when_there_is_nothing_to_take_back():
     body = _body("/ui undo", "s1", {}, {"history": []}, db_opener=opener(feedback))
 
     assert body == {"action": "undo", "removed": False, "text": "belum ada feedback"}
+
+def test_ui_refuses_attachments_and_leaves_them_staged():
+    # The gate answers before TurnClaim exists, so a staged file would be swallowed here.
+    session = {"history": [], "attached_images": ["/tmp/one.png"], "attached_media": ["/tmp/two.mp4"]}
+
+    def explode(_session):
+        raise AssertionError("a refusal must not open state.db")
+
+    body = ui_feedback_body("/ui ok", "s1", {}, session, db_opener=explode)
+
+    assert body["action"] == "help"
+    assert body["attachments_kept"] == 2
+    assert "tidak menerima lampiran" in body["text"]
+    # The typed notice is what a visual surface draws; the text is the plain fallback.
+    assert body["notice"] == {
+        "kind": "attachment_rejected",
+        "command": "/ui",
+        "attachment_count": 2,
+        "actions": [
+            {"id": "send_as_message", "label": "Kirim sebagai pesan biasa"},
+            {"id": "discard_attachments", "label": "Buang lampiran"},
+        ],
+    }
+    assert session["attached_images"] == ["/tmp/one.png"]
+    assert session["attached_media"] == ["/tmp/two.mp4"]
+
+
+def test_ui_refusal_leaves_a_running_turns_attachments_alone():
+    # A claim that already took its own keeps them: the /ui reply must not run that turn blind.
+    session = {"history": [], "history_lock": threading.Lock(), "attached_images": ["/tmp/a.png"]}
+    claim = TurnClaim(session, take_attachments=True)
+    session["_turn_claim"] = claim
+    session["attached_images"] = ["/tmp/b.png"]  # staged after the claim took its own
+
+    body = ui_feedback_body("/ui ok", "s1", {}, session)
+
+    assert body["attachments_kept"] == 1
+    assert session["attached_images"] == ["/tmp/b.png"]
+    assert claim.take_attachments() == ["/tmp/a.png"]
+
+
+def test_ui_with_nothing_staged_still_answers():
+    feedback = FakeFeedback()
+    body = ui_feedback_body("/ui list", "s1", {}, {"history": [], "attached_images": []},
+                            db_opener=opener(feedback))
+    assert body["action"] == "list"
+    assert feedback.calls == [("recent", "s1")]
