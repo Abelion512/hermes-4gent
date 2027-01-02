@@ -21,7 +21,7 @@ function cells(line: string): string[] {
   const parts = line.split(SEPARATOR)
 
   if (parts.length <= COLUMN_COUNT) {
-    return [...parts, ...Array<string>(COLUMN_COUNT - parts.length).fill('')]
+    return [...parts, ...Array.from({ length: COLUMN_COUNT - parts.length }, () => '')]
   }
 
   return [...parts.slice(0, LAST), parts.slice(LAST).join(SEPARATOR)]
@@ -53,4 +53,12 @@ export function uiFeedbackBlock(lines: readonly string[], action: string): strin
       .trimEnd()
 
   return [pad(UI_FEEDBACK_COLUMNS), ...table.map(pad)].join('\n')
+}
+
+/** The shape `prompt.submit` answers a `/ui` command with. */
+export type UiFeedbackAnswer = { action?: string; lines?: string[]; text?: string }
+
+/** The whole answer: `lines` when the gateway sent them, `text` only for an older gateway. */
+export function uiFeedbackLines(answer: UiFeedbackAnswer | undefined): string[] {
+  return answer?.lines?.length ? answer.lines : answer?.text ? [answer.text] : []
 }
