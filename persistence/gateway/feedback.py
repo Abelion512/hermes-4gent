@@ -117,7 +117,7 @@ class FeedbackRepository(Protocol):
     ) -> bool:
         """Move one row of *session_id* to *status*; the newest row unless *row_id* names one.
 
-        The legal moves are ``queued -> in_progress`` (an agent claims it, and ``owner`` is required), ``in_progress -> queued`` (the claim is released, and only by that owner), and ``queued|in_progress -> fixed|wontfix`` (a terminal close; ``fixed`` requires a ``ref``, ``wontfix`` requires the reason in ``ref``). A terminal row is never reopened: ``False``. ``ValueError`` for a status outside :data:`FEEDBACK_STATUSES` or a move that arrives without the field it needs.
+        The legal moves are ``queued -> in_progress`` (an agent claims it, and ``owner`` is required), ``in_progress -> queued`` (the claim is released, only by that owner, who must be named), and ``queued|in_progress -> fixed|wontfix`` (a terminal close; ``fixed`` requires a ``ref``, ``wontfix`` requires the reason in ``ref``). A close that names no ``owner`` keeps the owner the row already had rather than erasing the claim. A terminal row is never reopened: ``False``. ``ValueError`` for a status outside :data:`FEEDBACK_STATUSES` or a move that arrives without the field it needs.
         """
         ...
 
