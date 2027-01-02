@@ -195,3 +195,29 @@ def test_stats_counts_each_status(backend, scope_a):
 
     assert (row.ok, row.bad) == (1, 2)
     assert row.statuses() == (("queued", 2), ("in_progress", 1), ("fixed", 0), ("wontfix", 0))
+
+
+def test_releasing_a_claim_needs_the_owner_that_claimed_it(backend, scope_a):
+    store = backend.open(scope_a)
+    _record(store, "s-1", "bad", tag="lambat", now=100.0)
+    assert store.feedback.update_status("s-1", status="in_progress", owner="agen-ui")
+
+    # Without an owner there is nothing to match the claim against: say so, do not answer "no such row".
+    with pytest.raises(ValueError):
+        store.feedback.update_status("s-1", status="queued")
+    with pytest.raises(ValueError):
+        store.feedback.update_status("s-1", status="queued", owner="   ")
+
+    assert store.feedback.recent("s-1", limit=10)[0].owner == "agen-ui"
+
+
+def test_closing_a_claimed_row_keeps_the_owner_that_held_it(backend, scope_a):
+    store = backend.open(scope_a)
+    _record(store, "s-1", "bad", tag="gambar", now=100.0)
+    assert store.feedback.update_status("s-1", status="in_progress", owner="agen-ui")
+
+    # A close that names nobody is still the same claim being closed; the row does not lose its owner.
+    assert store.feedback.update_status("s-1", status="fixed", ref="#114") is True
+
+    row = store.feedback.recent("s-1", limit=10)[0]
+    assert (row.status, row.ref, row.owner) == ("fixed", "#114", "agen-ui")
