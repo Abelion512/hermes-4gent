@@ -453,7 +453,10 @@
 }
 
 :root[data-shell='portal']:not(.dark) .discovery-artwork[data-artwork='karborn'] {
+  background-color: var(--portal-artwork-ground-light);
   --discovery-artwork-image: url('../../assets/artwork-karborn-light-thumb.avif');
+  /* Karborn's dark card screens its plate onto the welcome card; light draws an ink plate on paper. */
+  --discovery-artwork-blend: normal;
 }
 
 /* ── Painters ─────────────────────────────────────────────────────────────────────────────── */
