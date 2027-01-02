@@ -30,7 +30,6 @@ import { type GuardedModelSwitchResult, surfaceModelSwitchConfirm } from '@/lib/
 import { isMissingPendingMemoryEndpoint } from '@/lib/pending-memory-endpoint'
 import { applyReasoningSlashResult, reasoningSlashParams } from '@/lib/reasoning-slash'
 import { setSessionYolo } from '@/lib/yolo-session'
-import { clearReplyTarget, replyTargetFor, replyToWire } from '@/store/reply-target'
 import { openCommandPalettePage } from '@/store/command-palette'
 import { markCompressDeferred } from '@/store/compaction'
 import type { ComposerAttachment } from '@/store/composer'
@@ -51,6 +50,7 @@ import {
   normalizeProfileKey,
   pinNewChatProfile
 } from '@/store/profile'
+import { clearReplyTarget, replyTargetFor, replyToWire } from '@/store/reply-target'
 import {
   $connection,
   $sessions,
