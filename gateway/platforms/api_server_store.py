@@ -128,6 +128,20 @@ def _parse_api_before_cursor(raw_cursor, *, order, offset, view, error_response)
     return parsed, None
 
 
+def session_feedback_rows(adapter, session_id: str) -> list:
+    """The session's stored ``/ui`` verdicts as display rows, oldest first (``tui_gateway.ui_feedback``).
+
+    A read-only addition to the transcript page: the rows live in the profile's ``state.db``, are never written
+    into the transcript, and so never reach the model. A transcript read never fails over them.
+    """
+    with contextlib.suppress(Exception):
+        persistence = adapter_persistence(adapter)
+        feedback = getattr(persistence, "feedback", None) if persistence is not None else None
+        if feedback is not None:
+            from tui_gateway.ui_feedback import feedback_rows
+            return feedback_rows(feedback, session_id)
+    return []
+
 async def read_session_messages_response(adapter, request, *, coerce_bool, error_response, json_response):
     """Handle ``GET /api/sessions/{session_id}/messages`` including opt-in ``tool_preview_chars`` and ``before_cursor``."""
     from persistence.conversation.messages import TranscriptRead, TranscriptView
@@ -183,11 +197,15 @@ async def read_session_messages_response(adapter, request, *, coerce_bool, error
     if latest_page:
         pagination["has_more"] = page.has_more
         pagination["next_cursor"] = page.next_cursor.encode() if page.next_cursor is not None else None
-    return json_response({
+    body = {
         "object": "list", "session_id": resolved_id,
         "data": [adapter._message_response(m.as_wire_row()) for m in page.rows],
         "pagination": pagination,
-    })
+    }
+    if offset == 0:
+        # The first page carries them, whatever the order: they are the session's, not a page's.
+        body["feedback_rows"] = session_feedback_rows(adapter, resolved_id)
+    return json_response(body)
 
 
 async def read_session_single_message_response(adapter, request, *, error_response, json_response):
@@ -212,4 +230,3 @@ async def read_session_single_message_response(adapter, request, *, error_respon
         "session_id": resolved_id,
         "data": adapter._message_response(row.as_wire_row()),
     })
-
