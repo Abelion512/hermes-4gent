@@ -29,35 +29,32 @@ export const ARTWORKS = [
 export type Artwork = (typeof ARTWORKS)[number]
 export type ArtworkMode = 'dark' | 'light'
 
-/** Light draws two of them (Brand rows "Light/Ascend" and "Light/Wing", the latter Vanilla's hatch);
- *  the Brand page draws no light version of the others. */
-const MODE_ARTWORKS: Record<ArtworkMode, ReadonlySet<Artwork>> = {
-  dark: new Set(ARTWORKS),
-  light: new Set(['vanilla', 'ascend'])
-}
+/** Both themes draw the whole set. Figma's Brand page only drew light versions of Ascend and Vanilla,
+ *  so seven of the others carry a light plate made for this app (assets/artwork-*-light.avif): the same
+ *  subject printed as a muted ink-blue engraving on off-white paper. Wing needs none: its plate is
+ *  already an ink engraving on paper, and light draws that same file. `artwork-plates.test.ts` binds
+ *  every artwork to a real plate in both themes, so a missing rule or file fails the suite. */
+const isArtwork = (value: unknown): value is Artwork => ARTWORKS.includes(value as Artwork)
 
-/** The first artwork after `previous` in the cycle that `mode` draws; the cycle's first without one. */
-export function nextArtwork(previous: Artwork | null, mode: ArtworkMode): Artwork {
-  const after = previous === null ? 0 : ARTWORKS.indexOf(previous) + 1
-  const cycle = [...ARTWORKS.slice(after), ...ARTWORKS.slice(0, after)]
+/** The first artwork after `previous` in the cycle; the cycle's first when `previous` is null or not
+ *  in the set. Both modes draw the whole set, so the mode does not narrow the cycle. */
+export function nextArtwork(previous: Artwork | null, _mode: ArtworkMode): Artwork {
+  const position = previous === null ? -1 : ARTWORKS.indexOf(previous)
 
-  return cycle.find(candidate => MODE_ARTWORKS[mode].has(candidate)) ?? ARTWORKS[0]
+  return ARTWORKS[(position + 1) % ARTWORKS.length]
 }
 
 /** The artworks `mode` draws, in the cycle's order: what "Make it yours" offers in that mode. */
-export const artworksFor = (mode: ArtworkMode): readonly Artwork[] =>
-  ARTWORKS.filter(artwork => MODE_ARTWORKS[mode].has(artwork))
+export const artworksFor = (_mode: ArtworkMode): readonly Artwork[] => ARTWORKS
 
-/** What `mode` paints for the launch's pick: the same artwork when it draws it, else the next. */
-export const artworkForMode = (pick: Artwork, mode: ArtworkMode): Artwork =>
-  MODE_ARTWORKS[mode].has(pick) ? pick : nextArtwork(pick, mode)
+/** What `mode` paints for the launch's pick: the pick itself when it is a known artwork, else the
+ *  cycle's first, so a corrupt stored value can never reach the root's artwork attribute. */
+export const artworkForMode = (pick: Artwork, _mode: ArtworkMode): Artwork => (isArtwork(pick) ? pick : ARTWORKS[0])
 
 export interface ArtworkLaunch {
   launch: string
   artwork: Artwork
 }
-
-const isArtwork = (value: unknown): value is Artwork => ARTWORKS.includes(value as Artwork)
 
 /** No artwork: the ground colour and the panels' grain alone. A choice, never part of the cycle. */
 export const NO_ARTWORK = 'none'
@@ -104,10 +101,13 @@ export const $paintedArtwork = atom<null | Record<ArtworkMode, ArtworkChoice>>(n
  *  a new one takes the next after the previous launch's, in the theme it opens in, so two
  *  launches in a row never paint the same art. */
 export function artworkForLaunch(stored: unknown, launch: string, mode: ArtworkMode): ArtworkLaunch {
-  const previous = stored as Partial<ArtworkLaunch> | null
-  const artwork = isArtwork(previous?.artwork) ? previous.artwork : null
+  // Storage can hold anything a previous build wrote: only an object read is inspected, and every
+  // field is proven before it is trusted.
+  const previous =
+    stored !== null && typeof stored === 'object' ? (stored as Partial<Record<keyof ArtworkLaunch, unknown>>) : {}
+  const artwork = isArtwork(previous.artwork) ? previous.artwork : null
 
-  if (artwork && previous?.launch === launch) {
+  if (artwork !== null && previous.launch === launch) {
     return { launch, artwork }
   }
 
@@ -119,11 +119,12 @@ export const ARTWORK_KEY = 'hermes.desktop.artwork.v1'
 
 // The theme the window opens in, before the theme provider runs: the scheme it last painted
 // (themes/context.tsx, the same key index.html pre-paints from), else the OS's.
-const bootMode = (): ArtworkMode =>
-  (readKey('hermes-boot-color-scheme') ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) ===
-  'light'
-    ? 'light'
-    : 'dark'
+const bootMode = (): ArtworkMode => {
+  const prefersDark = typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches
+  const stored = readKey('hermes-boot-color-scheme')
+
+  return (stored ?? (prefersDark ? 'dark' : 'light')) === 'light' ? 'light' : 'dark'
+}
 
 /** Native windows share their main process's launch id; in a browser every page load is a launch. */
 const LAUNCH_ID = window.hermesDesktop?.launchId ?? randomUuid()

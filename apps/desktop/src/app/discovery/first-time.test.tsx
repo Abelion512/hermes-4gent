@@ -24,7 +24,7 @@ import type { SessionInfo } from '@/types/hermes'
 
 import { ComposerModelRow } from '../chat/composer/controls'
 import type { ChatBarState } from '../chat/composer/types'
-import { $artworkChoice, installArtworkAttributes } from '../redesign/artwork'
+import { $artworkChoice, ARTWORKS, installArtworkAttributes } from '../redesign/artwork'
 
 import { DeveloperViewOffer } from './developer-view-offer'
 import { discoveryCopy } from './discovery-copy'
@@ -385,13 +385,45 @@ describe('the first-time splash in the shell', () => {
     ).toBe(true)
     expect(within(artworks).getByText(copy.splash.theme.artwork.selected)).toBeTruthy()
 
-    // Light offers only what it draws (+ No background).
+    // Light draws every artwork now, so the pick stays offered there, and stays chosen.
     fireEvent.click(within(mode).getByRole('radio', { name: en.settings.modeOptions.light.label }))
     expect(
-      within(screen.getByRole('group', { name: copy.splash.theme.artwork.title })).queryByRole('radio', {
-        name: copy.splash.theme.artwork.names.karborn
-      })
-    ).toBeNull()
+      (
+        within(screen.getByRole('group', { name: copy.splash.theme.artwork.title })).getByRole('radio', {
+          name: copy.splash.theme.artwork.names.karborn
+        }) as HTMLInputElement
+      ).checked
+    ).toBe(true)
+    disposeArtwork()
+  })
+
+  it('offers and paints every artwork in light, not only the two the Brand page drew', () => {
+    window.localStorage.setItem('hermes-boot-color-scheme', 'dark')
+    const root = window.document.createElement('html')
+    const disposeArtwork = installArtworkAttributes(root)
+    renderShell()
+    settle([])
+    fireEvent.click(screen.getByRole('button', { name: copy.splash.style.action }))
+
+    const mode = screen.getByRole('group', { name: en.settings.appearance.colorMode })
+    fireEvent.click(within(mode).getByRole('radio', { name: en.settings.modeOptions.light.label }))
+
+    const artworks = screen.getByRole('group', { name: copy.splash.theme.artwork.title })
+    const names = copy.splash.theme.artwork.names
+
+    // The launch pick already checks Ascend; clear it so every artwork click below is a real change.
+    fireEvent.click(within(artworks).getByRole('radio', { name: 'No background' }))
+
+    for (const artwork of ARTWORKS) {
+      const radio = within(artworks).getByRole('radio', { name: names[artwork] }) as HTMLInputElement
+      fireEvent.click(radio)
+
+      expect(radio.checked, artwork).toBe(true)
+      expect($artworkChoice.get(), artwork).toBe(artwork)
+      expect(root.dataset.artworkDark, artwork).toBe(artwork)
+      expect(root.dataset.artworkLight, artwork).toBe(artwork)
+    }
+
     disposeArtwork()
   })
 

@@ -689,13 +689,15 @@ with a comment naming the class. Classic's sidebar dock point is the medium brea
 The redesign paints one artwork per app launch behind the whole window (Figma "Prod - Desktop" ›
 Brand, frame `16292:10764`: one row per artwork; the onboarding's picker, 18695:18059, adds five).
 Dark rotates, in the picker's order, Ascend, Cathedral, Forest, Angel, Sword, Throne and Lattice, then
-Wing (the RGB wing), Karborn and Vanilla (the engraved wing as a trace); light rotates its own Ascend
-and Vanilla, the only two the Brand page draws in light. `app/redesign/artwork.ts` picks the next one
-in that order on every launch (per device, in
+Wing (the RGB wing), Karborn and Vanilla (the engraved wing as a trace); light rotates the same ten.
+The Brand page only drew light versions of Ascend and Vanilla, so seven of the others carry a light
+plate of their own (`assets/artwork-*-light.avif`): the same subject printed as a muted ink-blue
+engraving on off-white paper, laid as the onboarding's 2048 square and veiled back toward the light
+ground. Wing needs none: its plate is already an ink engraving on paper, and light draws that file.
+`app/redesign/artwork.ts` picks the next one in that order on every launch (per device, in
 localStorage), so two launches in a row never repeat; every window of one launch shares the pick
 through the main process's launch id (`hermesDesktop.launchId`), and in a browser each page load
-is a launch. A theme switch keeps the same artwork when the other theme draws it, else the next
-one it does. The pick is mirrored onto `<html data-artwork-dark/-light>` before the first paint;
+is a launch. A theme switch keeps the same artwork, since every theme draws the whole set. The pick is mirrored onto `<html data-artwork-dark/-light>` before the first paint;
 classic and the popped-out Browser get none, and the transparent HUD has no canvas to show its on.
 
 `app/redesign/portal-artwork.css` holds the art: Figma's geometry in frame pixels (the 1270×870
@@ -901,6 +903,7 @@ blocks'; an override under a media query (a width class, a coarse pointer) is no
 | `--portal-artwork-ground-photo` | `color-mix( in srgb, var(--portal-raw-pure-white) 5%, color-mix(in srgb, var(--portal-raw-black) 96%, var(--portal-surface-tint)) )` | ″ |  |
 | `--portal-artwork-ground-karborn` | `color-mix( in srgb, var(--portal-surface-tint) 10%, color-mix(in srgb, var(--portal-raw-black) 98%, var(--portal-surface-tint)) )` | ″ |  |
 | `--portal-artwork-ground-light` | `var(--portal-raw-white)` | ″ |  |
+| `--portal-artwork-ground-paper` | `#efe4cf` | ″ | The light plates' paper: a warm cream, so the engraving reads as ink on paper rather than on the cold off-white the plates were drawn on. |
 | `--portal-surface-stage-veil` | `color-mix( in srgb, var(--portal-raw-pure-white) 5%, color-mix(in srgb, var(--portal-raw-black) 85%, color-mix(in srgb, var(--portal-surface-tint) 35%, transparent)) )` | `color-mix(in srgb, var(--portal-raw-pure-white) 80%, transparent)` | Panels over the artwork are veils, Figma's three-layer fills (top layer first), so the art reads through each at its own strength: navy, the brand blue under black, where the previous design put chat on a neutral (white 5% on black). The stage of a new chat and a page body (Panel/flexible 16292:18060, 16292:19906): white .05 / black .85 / blue .35 (HADESK-861 "After B": the stage's #0D0D1C rung, shared by Settings and Connections bodies). |
 | `--portal-surface-stage-veil-conversation` | `color-mix( in srgb, var(--portal-raw-pure-white) 5%, color-mix(in srgb, var(--portal-raw-black) 85%, color-mix(in srgb, var(--portal-surface-tint) 35%, transparent)) )` | `color-mix( in srgb, var(--portal-raw-black) 2%, color-mix(in srgb, var(--portal-raw-pure-white) 96%, transparent) )` | A conversation strengthens it to focus the transcript (05 · Workspace/Chat 16292:18949): white .05 / black .85 / blue .35 (HADESK-861 "After B"). |
 | `--portal-surface-stage` | `color-mix( in srgb, var(--portal-raw-pure-white) 5%, color-mix( in srgb, var(--portal-raw-black) 85%, color-mix(in srgb, var(--portal-surface-tint) 35%, var(--portal-surface-canvas)) ) )` | `color-mix( in srgb, var(--portal-raw-black) 2%, color-mix(in srgb, var(--portal-raw-pure-white) 96%, var(--portal-surface-canvas)) )` | The stage flattened onto the canvas: what covers inside a conversation paint (the docked composer's floor, overlays on the transcript) where the art itself is not repainted. |

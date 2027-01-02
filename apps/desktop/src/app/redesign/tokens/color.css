@@ -117,6 +117,9 @@
     color-mix(in srgb, var(--portal-raw-black) 98%, var(--portal-surface-tint))
   );
   --portal-artwork-ground-light: var(--portal-raw-white);
+  /* The light plates' paper: a warm cream, so the engraving reads as ink on paper rather than
+     on the cold off-white the plates were drawn on. */
+  --portal-artwork-ground-paper: #efe4cf;
   /* Panels over the artwork are veils, Figma's three-layer fills (top layer first), so the art reads
      through each at its own strength: navy, the brand blue under black, where the previous design
      put chat on a neutral (white 5% on black). The stage of a new chat and a page body
